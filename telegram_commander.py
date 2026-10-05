@@ -576,6 +576,12 @@ def handle_export_command(chat_id: str):
         if send_telegram_document(chat_id, backtest_csv, "🎯 *File CSV Lịch sử Backtest Chiến Lược (215 lệnh)*"):
             sent_count += 1
 
+    # 4. Gửi file HTML Biểu đồ Nến Tương tác 5 Coin nếu có
+    html_chart = os.path.join(reports_dir, "backtest_chart_dashboard.html")
+    if os.path.exists(html_chart):
+        if send_telegram_document(chat_id, html_chart, "📈 *File HTML Biểu Đồ Nến Tương Tác 5 Coin (Mở trên Chrome/Safari/Edge)*"):
+            sent_count += 1
+
     if sent_count > 0:
         reply_telegram(chat_id, f"✅ *Đã xuất và gửi thành công {sent_count} file dữ liệu về Telegram của bạn!*")
     else:

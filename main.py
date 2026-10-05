@@ -54,8 +54,12 @@ def run_bot_cycle():
         print(f"   └─ Đánh giá BTC: {market_health.summary}")
 
         if not market_health.can_open_trades:
-            print("⛔ [MACRO LOCK] Thị trường BTC rủi ro cao. Khóa toàn bộ lệnh mua Altcoin chu kỳ này!")
-            return
+            enable_short_live = getattr(config, 'ENABLE_FUTURES_SHORT_LIVE', True)
+            if not enable_short_live:
+                print("⛔ [MACRO LOCK] Thị trường BTC rủi ro cao. Khóa toàn bộ lệnh Altcoin chu kỳ này!")
+                return
+            else:
+                print("⚠️ [MACRO ALERT] Thị trường BTC rủi ro cao. Khóa toàn bộ lệnh Mua (Long/Sideway), chỉ cho phép mở luồng Bán Khống (Short)!")
 
     min_required_score = market_health.min_confidence_score if market_health else 7
     macro_info = (
@@ -95,11 +99,17 @@ def run_bot_cycle():
 
             step2 = diag.get("step2_trend_4h")
             step3 = diag.get("step3_trigger_1h")
+            strat_type = tech_signal.get('strategy_type', 'SNIPER_TREND')
+
+            # Nếu vĩ mô đang Bearish Danger, chỉ cho phép mở các lệnh Bán Khống (Short)
+            if market_health and not market_health.can_open_trades and strat_type != "FUTURES_SHORT":
+                print(f"   └─ ⛔ [MACRO LOCK] Khóa lệnh Mua ({strat_type}) do BTC đang ở vùng nguy hiểm.")
+                continue
+
             print(f"   ├─ Bước 2 (Trend 4H - {ex_name_upper}): [ĐẠT] {step2['detail']}")
             print(f"   ├─ Bước 3 (Kỹ thuật 1H - {ex_name_upper}): [ĐẠT] {step3['detail']}")
 
             # Bước 4: Gemini AI Audit (độc lập cho sàn đó với mức giá thực của sàn đó)
-            strat_type = tech_signal.get('strategy_type', 'SNIPER_TREND')
             print(f"   ├─ Bước 4 (Gemini AI Audit - {strat_type} - {ex_name_upper}): Đang gửi thẩm định ({config.GEMINI_PRIMARY_MODEL})...")
             ai_audit = audit_signal_with_gemini(
                 symbol=tech_signal['symbol'],
@@ -147,7 +157,8 @@ def run_bot_cycle():
                 ai_reasoning=ai_audit.ai_reasoning,
                 strategy_type=strat_type,
                 strategy_desc=tech_signal.get('strategy_desc'),
-                exchange_name=ex_name
+                exchange_name=ex_name,
+                side=tech_signal.get('side', 'BUY')
             )
 
             if trade:

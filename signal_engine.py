@@ -110,6 +110,7 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
         ema200_4h = float(ema200_4h_s.iloc[-2])
 
         is_uptrend_4h = bool((close_4h > ema50_4h) and (ema50_4h > ema200_4h))
+        is_downtrend_4h = bool((close_4h < ema50_4h) and (ema50_4h < ema200_4h))
 
         # 2. TÍNH TOÁN CHỈ BÁO KHUNG 1H
         ema20_1h_s = ta.ema(df_1h['close'], length=20)
@@ -135,6 +136,9 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
         vol_ratio = float((vol_1h / vol_ma20) if vol_ma20 > 0 else 0.0)
         atr_val = float(atr_s.iloc[-2]) if pd.notna(atr_s.iloc[-2]) else (close_1h * 0.02)
         bbl_1h = float(bb.iloc[-2, 0])
+        bbm_1h = float(bb.iloc[-2, 1])
+        bbu_1h = float(bb.iloc[-2, 2])
+        bbw_1h = float((bbu_1h - bbl_1h) / bbm_1h * 100.0) if bbm_1h > 0 else 0.0
 
         candles_summary = "".join([
             f"- Nến {df_1h['timestamp'].iloc[k].strftime('%H:%M')}: O={df_1h['open'].iloc[k]:.2f}, H={df_1h['high'].iloc[k]:.2f}, L={df_1h['low'].iloc[k]:.2f}, C={df_1h['close'].iloc[k]:.2f}\n"
@@ -142,21 +146,33 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
         ])
 
         coin_cfg = config.get_coin_config(symbol) if hasattr(config, 'get_coin_config') else {}
-        rsi_min = coin_cfg.get('rsi_min', getattr(config, 'RSI_MIN', 42))
-        rsi_max = coin_cfg.get('rsi_max', getattr(config, 'RSI_MAX', 65))
-        adx_min = coin_cfg.get('adx_min', getattr(config, 'ADX_MIN', 20))
-        vol_min = coin_cfg.get('vol_mult', getattr(config, 'VOL_RATIO_MIN', 1.0))
-        sl_mult = coin_cfg.get('atr_sl', getattr(config, 'ATR_SL_MULTIPLIER', 1.4))
-        tp1_mult = coin_cfg.get('tp1_mult', getattr(config, 'ATR_TP1_MULTIPLIER', 1.5))
-        tp2_mult = coin_cfg.get('tp2_mult', getattr(config, 'ATR_TP2_MULTIPLIER', 5.5))
-        tp1_share = coin_cfg.get('tp1_share', getattr(config, 'TP1_SHARE', 0.35))
-        tp2_share = coin_cfg.get('tp2_share', getattr(config, 'TP2_SHARE', 0.65))
+        long_cfg = coin_cfg.get('long', {})
+        sw_cfg = coin_cfg.get('sideway', {})
+        short_cfg = coin_cfg.get('short', {})
+
+        # Tham số Long
+        rsi_min = long_cfg.get('rsi_min', coin_cfg.get('rsi_min', getattr(config, 'RSI_MIN', 42)))
+        rsi_max = long_cfg.get('rsi_max', coin_cfg.get('rsi_max', getattr(config, 'RSI_MAX', 65)))
+        adx_min = long_cfg.get('adx_min', coin_cfg.get('adx_min', getattr(config, 'ADX_MIN', 20)))
+        vol_min = long_cfg.get('vol_mult', coin_cfg.get('vol_mult', getattr(config, 'VOL_RATIO_MIN', 1.0)))
+        sl_mult = long_cfg.get('atr_sl', coin_cfg.get('atr_sl', getattr(config, 'ATR_SL_MULTIPLIER', 1.4)))
+        tp1_mult = long_cfg.get('tp1_mult', coin_cfg.get('tp1_mult', getattr(config, 'ATR_TP1_MULTIPLIER', 1.5)))
+        tp2_mult = long_cfg.get('tp2_mult', coin_cfg.get('tp2_mult', getattr(config, 'ATR_TP2_MULTIPLIER', 3.5)))
+        tp1_share = long_cfg.get('tp1_share', coin_cfg.get('tp1_share', getattr(config, 'TP1_SHARE', 0.35)))
+        tp2_share = long_cfg.get('tp2_share', coin_cfg.get('tp2_share', getattr(config, 'TP2_SHARE', 0.65)))
 
         strategy_type = None
+        order_side = "BUY"
 
         # =========================================================================
-        # NHÁNH 1: CHIẾN LƯỢC SNIPER TREND FOLLOWING
+        # NHÁNH 1: CHIẾN LƯỢC SNIPER TREND FOLLOWING (LONG KHI 4H UPTREND)
         # =========================================================================
+        require_ema20_gt_ema50 = long_cfg.get('require_ema20_gt_ema50', False)
+        ema20_4h_s = ta.ema(df_4h['close'], length=20)
+        ema20_4h_val = float(ema20_4h_s.iloc[-2]) if ema20_4h_s is not None else close_4h
+        if require_ema20_gt_ema50 and not (ema20_4h_val > ema50_4h):
+            is_uptrend_4h = False
+
         if is_uptrend_4h:
             cond_ema = close_1h > ema20_1h
             cond_rsi = rsi_min <= rsi_1h <= rsi_max
@@ -166,6 +182,7 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
 
             if cond_ema and cond_rsi and cond_adx and cond_vol and cond_not_extended:
                 strategy_type = "SNIPER_TREND"
+                order_side = "BUY"
                 diagnostics["step2_trend_4h"] = {
                     "status": "PASS",
                     "detail": f"Giá 4H (${close_4h:,.2f}) > EMA50 > EMA200 -> Uptrend chuẩn."
@@ -176,49 +193,147 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
                 }
 
         # =========================================================================
-        # NHÁNH 2: CHIẾN LƯỢC SIDEWAY RANGE MEAN REVERSION
+        # NHÁNH 2: CHIẾN LƯỢC SIDEWAY MEAN-REVERSION (ĐỊNH TUYẾN THEO COIN)
         # =========================================================================
-        enable_dual = getattr(config, 'ENABLE_DUAL_REGIME', True)
+        enable_dual = getattr(config, 'ENABLE_DUAL_REGIME', True) and sw_cfg.get('enabled', True)
         if strategy_type is None and enable_dual:
-            sideway_rsi_max = getattr(config, 'SIDEWAY_RSI_MAX', 38)
-            is_touch_bbl = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
-            is_oversold = rsi_1h <= sideway_rsi_max
-            is_bullish_reversal = (close_1h >= open_1h) or ((close_1h - low_1h) >= 0.4 * (high_1h - low_1h + 1e-8))
+            sw_mode = sw_cfg.get('mode', 'BOX_RANGE')
 
-            if is_touch_bbl and is_oversold and is_bullish_reversal:
-                # 🛡️ KIỂM TRA GIÁP 1: BTC MACRO FILTER
-                if getattr(config, 'ENABLE_BTC_MACRO_FILTER', True) and symbol != "BTC/USDT":
-                    btc_macro = check_btc_macro_health(exchange_name=exchange_name)
-                    if btc_macro["is_bearish"]:
+            if sw_mode == 'SWEEP_SPRING':
+                # Chiến lược Liquidity Sweep Spring chuyên biệt cho SOL, XRP
+                pinbar_min = sw_cfg.get('pinbar_min', 0.45)
+                sw_rsi_max = sw_cfg.get('rsi_max', 30)
+                sw_bbw_min = sw_cfg.get('bbw_min', 3.5)
+                require_not_1d_down = sw_cfg.get('require_not_1d_downtrend', False)
+                macro_ok = not (require_not_1d_down and is_downtrend_4h)
+                lower_wick = min(close_1h, open_1h) - low_1h
+                total_candle = high_1h - low_1h + 1e-8
+                is_sweep_spring = macro_ok and (low_1h <= bbl_1h) and (lower_wick / total_candle >= pinbar_min) and (rsi_1h <= sw_rsi_max) and (bbw_1h >= sw_bbw_min)
+
+                if is_sweep_spring:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [SWEEP SPRING ({ex_tag})] Nến rút chân quét thanh khoản đáy BBL (Râu dưới {lower_wick/total_candle*100:.0f}%)."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [SPRING BOUNCE] RSI cực độ quá bán={rsi_1h:.1f} <= {sw_rsi_max}, BB Width={bbw_1h:.1f}%, Chốt lời +1.5x ATR."
+                    }
+            elif sw_mode == 'CONFIRMED_BOUNCE':
+                # Chiến lược Confirmed Bullish Reversal cho BNB (WR 85%, nến xanh xác nhận + Volume)
+                sw_rsi_max = sw_cfg.get('rsi_max', 32)
+                sw_bbw_min = sw_cfg.get('bbw_min', 2.5)
+                sw_vol_mult = sw_cfg.get('vol_mult', 0.9)
+                is_touch = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
+                is_green_reversal = (close_1h > open_1h)
+                is_vol_confirmed = (vol_ratio >= sw_vol_mult)
+                is_valid_bounce = is_touch and (rsi_1h <= sw_rsi_max) and is_green_reversal and is_vol_confirmed and (bbw_1h >= sw_bbw_min)
+
+                if is_valid_bounce:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BNB CONFIRMED BOUNCE ({ex_tag})] Chạm đáy dải BBL (${bbl_1h:,.2f}), RSI quá bán={rsi_1h:.1f} <= {sw_rsi_max}."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BULLISH CONFIRMED] Nến xanh xác nhận đảo chiều (Close > Open), Vol={vol_ratio:.2f}x >= {sw_vol_mult}x."
+                    }
+            else:
+                # Chiến lược Box Range Mean-Reversion cho BTC, ETH
+                sideway_adx_max = sw_cfg.get('adx_max', getattr(config, 'SIDEWAY_ADX_MAX', 20))
+                sideway_rsi_max = sw_cfg.get('rsi_max', getattr(config, 'SIDEWAY_RSI_MAX', 35))
+                sideway_bbw_min = sw_cfg.get('bbw_min', getattr(config, 'SIDEWAY_BBW_MIN', 3.0))
+
+                is_low_adx = adx_1h < sideway_adx_max
+                is_touch_bbl = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
+                is_oversold = rsi_1h < sideway_rsi_max
+                is_enough_width = bbw_1h >= sideway_bbw_min
+                is_bullish_reversal = (close_1h >= open_1h) or ((close_1h - low_1h) >= 0.35 * (high_1h - low_1h + 1e-8))
+
+                if is_low_adx and is_touch_bbl and is_oversold and is_enough_width and is_bullish_reversal:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BOX RANGE ({ex_tag})] ADX={adx_1h:.1f} < {sideway_adx_max} (Thị trường đi ngang tích lũy)."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BBL BOUNCE] Chạm đáy Lower BB (${bbl_1h:,.2f}), RSI={rsi_1h:.1f} < {sideway_rsi_max}, Chốt lời trục giữa SMA20."
+                    }
+
+        # =========================================================================
+        # NHÁNH 3: CHIẾN LƯỢC FUTURES BÁN KHỐNG (SHORT ĐỊNH TUYẾN THEO COIN)
+        # =========================================================================
+        enable_short = getattr(config, 'ENABLE_FUTURES_SHORT_LIVE', getattr(config, 'ENABLE_FUTURES_SHORT', True))
+        short_mode = short_cfg.get('mode', 'TREND_PULLBACK')
+        if strategy_type is None and enable_short:
+            btc_macro = check_btc_macro_health(exchange_name=exchange_name)
+            is_macro_bearish = btc_macro["is_bearish"] or (symbol == "BTC/USDT")
+
+            if short_mode == 'BEARISH_ENGULFING':
+                # BNB Dedicated Short: 4H EMA50 < EMA200 + Bearish Engulfing
+                if ema50_4h < ema200_4h:
+                    prev_c_1h = float(df_1h['close'].iloc[-3])
+                    prev_o_1h = float(df_1h['open'].iloc[-3])
+                    is_engulf = (prev_c_1h > prev_o_1h) and (close_1h < prev_o_1h) and (open_1h >= prev_c_1h * 0.998)
+                    v_req = short_cfg.get('vol_mult', 1.05)
+                    if is_engulf and (close_1h < ema20_1h) and ((ema20_1h - close_1h) <= 1.5 * atr_val) and (vol_ratio >= v_req):
+                        strategy_type = "FUTURES_SHORT"
+                        order_side = "SELL"
                         diagnostics["step2_trend_4h"] = {
-                            "status": "BLOCKED_BY_SHIELD",
-                            "detail": f"🛡️ [GIÁP 1: BTC MACRO ({ex_tag})] {btc_macro['detail']} -> Chặn lệnh bắt đáy Altcoin để bảo toàn vốn."
+                            "status": "PASS",
+                            "detail": f"📉 [BNB SHORT] 4H EMA50 (${ema50_4h:,.2f}) < EMA200 (${ema200_4h:,.2f}) -> Cấu trúc giảm."
                         }
-                        return None, diagnostics
-
-                # 🛡️ KIỂM TRA GIÁP 2: PANIC DUMP VOLUME FILTER
-                if getattr(config, 'ENABLE_PANIC_VOLUME_FILTER', True) and len(df_1h) >= 3:
-                    p_open = float(df_1h['open'].iloc[-3])
-                    p_close = float(df_1h['close'].iloc[-3])
-                    p_vol = float(df_1h['volume'].iloc[-3])
-                    p_vol_ma = float(vol_ma20_s.iloc[-3]) if pd.notna(vol_ma20_s.iloc[-3]) else 1.0
-                    is_panic_dump = (p_close < p_open) and (p_vol >= 2.2 * p_vol_ma) and ((p_open - p_close) >= 1.2 * atr_val)
-                    if is_panic_dump:
                         diagnostics["step3_trigger_1h"] = {
-                            "status": "BLOCKED_BY_SHIELD",
-                            "detail": f"🛡️ [GIÁP 2: PANIC DUMP ({ex_tag})] Nến trước xả Volume={p_vol/p_vol_ma:.1f}x > 2.2x MA20. Hủy bỏ tín hiệu bắt dao rơi."
+                            "status": "PASS",
+                            "detail": f"📉 [BEARISH ENGULFING] Nến nhấn chìm giảm thủng nến xanh, Vol={vol_ratio:.2f}x >= {v_req}x."
                         }
-                        return None, diagnostics
 
-                strategy_type = "SIDEWAY_RANGE"
-                diagnostics["step2_trend_4h"] = {
-                    "status": "PASS",
-                    "detail": f"📦 [DUAL REGIME ({ex_tag})] Thị trường đi ngang/tích lũy (Kích hoạt chế độ Sideway Range)."
-                }
-                diagnostics["step3_trigger_1h"] = {
-                    "status": "PASS",
-                    "detail": f"📦 [SIDEWAY RANGE ({ex_tag})] Chạm đáy Lower BB (${bbl_1h:,.2f}), RSI quá bán={rsi_1h:.1f} <= {sideway_rsi_max}, Nến rút chân đảo chiều."
-                }
+            elif short_mode == 'RSI_ROLLOVER':
+                # ETH Dedicated Short: 4H Close < EMA200 + Sóng hồi suy yếu
+                if close_4h < ema200_4h:
+                    prev_rsi_1h = float(rsi_1h_s.iloc[-3])
+                    if prev_rsi_1h >= 52 and rsi_1h < 50 and close_1h < open_1h and close_1h < ema20_1h:
+                        strategy_type = "FUTURES_SHORT"
+                        order_side = "SELL"
+                        diagnostics["step2_trend_4h"] = {
+                            "status": "PASS",
+                            "detail": f"📉 [ETH SHORT] 4H Close (${close_4h:,.2f}) < EMA200 -> Downtrend vĩ mô."
+                        }
+                        diagnostics["step3_trigger_1h"] = {
+                            "status": "PASS",
+                            "detail": f"📉 [RSI ROLLOVER] Sóng hồi suy yếu: RSI trước={prev_rsi_1h:.1f} >= 52 -> RSI nay={rsi_1h:.1f} < 50, nến đỏ < EMA20."
+                        }
+
+            else:
+                # Standard Trend-Pullback Short (SOL, XRP, BTC)
+                if is_downtrend_4h and is_macro_bearish:
+                    short_adx_min = short_cfg.get('adx_min', getattr(config, 'SHORT_ADX_MIN', 25))
+                    short_rsi_min = short_cfg.get('rsi_min', getattr(config, 'SHORT_RSI_MIN', 35))
+                    short_rsi_max = short_cfg.get('rsi_max', getattr(config, 'SHORT_RSI_MAX', 58))
+
+                    cond_short_ema = close_1h < ema20_1h
+                    cond_short_rsi = short_rsi_min <= rsi_1h <= short_rsi_max
+                    cond_short_adx = adx_1h >= short_adx_min
+                    cond_short_vol = vol_ratio >= vol_min
+                    cond_short_not_extended = (atr_val == 0) or ((ema20_1h - close_1h) <= 1.5 * atr_val)
+
+                    if cond_short_ema and cond_short_rsi and cond_short_adx and cond_short_vol and cond_short_not_extended:
+                        strategy_type = "FUTURES_SHORT"
+                        order_side = "SELL"
+                        diagnostics["step2_trend_4h"] = {
+                            "status": "PASS",
+                            "detail": f"📉 [FUTURES SHORT ({ex_tag})] Giá 4H (${close_4h:,.2f}) < EMA50 < EMA200 & BTC 1D Bearish -> Downtrend rõ ràng."
+                        }
+                        diagnostics["step3_trigger_1h"] = {
+                            "status": "PASS",
+                            "detail": f"📉 [SHORT TRIGGER] Nến 1H Pullback dưới EMA20, RSI={rsi_1h:.1f}, ADX={adx_1h:.1f} >= {short_adx_min}, Volume={vol_ratio:.2f}x."
+                        }
 
         # =========================================================================
         # TỔNG HỢP VÀ ĐÓNG GÓI TÍN HIỆU
@@ -227,7 +342,7 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
             if diagnostics["step2_trend_4h"] is None:
                 diagnostics["step2_trend_4h"] = {
                     "status": "REJECT",
-                    "detail": f"[{ex_tag}] Không có Uptrend 4H và không thỏa mãn điều kiện bắt đáy Sideway."
+                    "detail": f"[{ex_tag}] Không có Uptrend/Downtrend 4H rõ nét và không thỏa mãn điều kiện Sideway Mean-Reversion."
                 }
             if diagnostics["step3_trigger_1h"] is None:
                 diagnostics["step3_trigger_1h"] = {
@@ -248,27 +363,74 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
             tp_pct = tp2_pct
             act_tp1_share = tp1_share
             act_tp2_share = tp2_share
-            strategy_desc = f"🎯 SNIPER TREND ({ex_tag}): {coin_cfg.get('desc', 'Trend Pullback')} (TP1: 1.5x ATR, TP2: 5.5x ATR)"
-        else:
-            sideway_sl_mult = getattr(config, 'SIDEWAY_SL_ATR_MULT', 1.2)
-            sideway_tp_mult = getattr(config, 'SIDEWAY_TP_ATR_MULT', 1.3)
-            sideway_tp_min = getattr(config, 'SIDEWAY_TP_MIN_PCT', 0.022)
-            stop_loss = entry_price - (sideway_sl_mult * atr_val)
-            target_tp = max(sma20_1h, entry_price + sideway_tp_mult * atr_val, entry_price * (1 + sideway_tp_min))
-            take_profit_1 = target_tp
-            take_profit_2 = target_tp
-            take_profit = target_tp
-            sl_pct = (entry_price - stop_loss) / entry_price
-            tp_pct = (take_profit - entry_price) / entry_price
-            tp1_pct = tp_pct
-            tp2_pct = tp_pct
-            act_tp1_share = 1.0
-            act_tp2_share = 0.0
-            strategy_desc = f"📦 SIDEWAY RANGE ({ex_tag}): Bắt đáy Lower BB + RSI quá bán, Chốt lời SMA20 / 1.3x ATR (SL 1.2x ATR)"
+            strategy_desc = f"🎯 SNIPER TREND ({ex_tag}): {coin_cfg.get('desc', 'Trend Pullback')} (TP1: {tp1_mult:.1f}x, TP2: {tp2_mult:.1f}x ATR)"
+        elif strategy_type == "SIDEWAY_RANGE":
+            if sw_cfg.get('mode') == 'SWEEP_SPRING':
+                sw_tp_mult = sw_cfg.get('tp_mult', 1.5)
+                sw_wick_buf = sw_cfg.get('sl_wick_buf', 0.2)
+                stop_loss = low_1h - (sw_wick_buf * atr_val)
+                target_tp = entry_price + (sw_tp_mult * atr_val)
+                take_profit_1 = target_tp
+                take_profit_2 = target_tp
+                take_profit = target_tp
+                sl_pct = (entry_price - stop_loss) / entry_price
+                tp_pct = (take_profit - entry_price) / entry_price
+                tp1_pct = tp_pct
+                tp2_pct = tp_pct
+                act_tp1_share = 1.0
+                act_tp2_share = 0.0
+                strategy_desc = f"📦 SWEEP SPRING ({ex_tag}): Bắt đáy quét râu BBL + RSI cực thấp, Chốt lời {sw_tp_mult:.1f}x ATR"
+            elif sw_cfg.get('mode') == 'CONFIRMED_BOUNCE':
+                sw_tp_mult = sw_cfg.get('tp_mult', 1.0)
+                sw_sl_mult = sw_cfg.get('sl_mult', 1.4)
+                stop_loss = entry_price - (sw_sl_mult * atr_val)
+                target_tp = entry_price + (sw_tp_mult * atr_val)
+                take_profit_1 = target_tp
+                take_profit_2 = target_tp
+                take_profit = target_tp
+                sl_pct = (entry_price - stop_loss) / entry_price
+                tp_pct = (take_profit - entry_price) / entry_price
+                tp1_pct = tp_pct
+                tp2_pct = tp_pct
+                act_tp1_share = 1.0
+                act_tp2_share = 0.0
+                strategy_desc = f"📦 SIDEWAY CONFIRMED ({ex_tag}): Bắt đáy BBL nến xanh xác nhận + Volume (TP: {sw_tp_mult:.1f}x, SL: {sw_sl_mult:.1f}x ATR)"
+            else:
+                sideway_sl_mult = sw_cfg.get('sl_mult', getattr(config, 'SIDEWAY_SL_ATR_MULT', 1.2))
+                sideway_tp_mult = sw_cfg.get('tp_mult', getattr(config, 'SIDEWAY_TP_ATR_MULT', 1.3))
+                sideway_tp_min = getattr(config, 'SIDEWAY_TP_MIN_PCT', 0.022)
+                stop_loss = entry_price - (sideway_sl_mult * atr_val)
+                target_tp = max(sma20_1h, entry_price + sideway_tp_mult * atr_val, entry_price * (1 + sideway_tp_min))
+                take_profit_1 = target_tp
+                take_profit_2 = target_tp
+                take_profit = target_tp
+                sl_pct = (entry_price - stop_loss) / entry_price
+                tp_pct = (take_profit - entry_price) / entry_price
+                tp1_pct = tp_pct
+                tp2_pct = tp_pct
+                act_tp1_share = 1.0
+                act_tp2_share = 0.0
+                strategy_desc = f"📦 BOX RANGE ({ex_tag}): Bắt đáy BBL + RSI quá bán, Chốt lời trục giữa SMA20"
+        else: # FUTURES_SHORT
+            short_sl_mult = short_cfg.get('atr_sl', getattr(config, 'SHORT_ATR_SL_MULT', 1.4))
+            short_tp1_mult = short_cfg.get('tp1_mult', getattr(config, 'SHORT_ATR_TP1_MULT', 1.2))
+            short_tp2_mult = short_cfg.get('tp2_mult', getattr(config, 'SHORT_ATR_TP2_MULT', 2.0))
+            stop_loss = entry_price + (short_sl_mult * atr_val)
+            take_profit_1 = entry_price - (short_tp1_mult * atr_val)
+            take_profit_2 = entry_price - (short_tp2_mult * atr_val)
+            take_profit = take_profit_2
+            sl_pct = (stop_loss - entry_price) / entry_price
+            tp1_pct = (entry_price - take_profit_1) / entry_price
+            tp2_pct = (entry_price - take_profit_2) / entry_price
+            tp_pct = tp2_pct
+            act_tp1_share = short_cfg.get('tp1_share', getattr(config, 'SHORT_TP1_SHARE', 0.35))
+            act_tp2_share = short_cfg.get('tp2_share', getattr(config, 'SHORT_TP2_SHARE', 0.65))
+            strategy_desc = f"📉 FUTURES SHORT ({ex_tag}): Short Downtrend (SL: +{short_sl_mult:.1f}x, TP1: -{short_tp1_mult:.1f}x, TP2: -{short_tp2_mult:.1f}x ATR)"
 
         signal_data = {
             "symbol": symbol,
             "exchange": exchange_name.lower().strip(),
+            "side": order_side,
             "strategy_type": strategy_type,
             "strategy_desc": strategy_desc,
             "entry_price": entry_price,

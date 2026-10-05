@@ -66,11 +66,35 @@ VOL_RATIO_MIN = 1.0
 
 # Cấu hình Cơ chế Kép Thích Ứng (Dual-Regime Engine: Trend + Sideway)
 ENABLE_DUAL_REGIME = True         # Bật tự động chuyển chế độ và bắt đáy Sideway khi thị trường tích lũy
-SIDEWAY_RSI_MAX = 38              # Ngưỡng RSI quá bán bắt đáy biên dưới Sideway (<= 38)
+SIDEWAY_ADX_MAX = 20              # ADX < 20: Chuyển sang chế độ Sideway Mean-Reversion
+SIDEWAY_RSI_MAX = 35              # Ngưỡng RSI quá bán bắt đáy biên dưới Sideway (<= 35)
+SIDEWAY_BBW_MIN = 3.0             # Độ rộng dải Bollinger Bands tối thiểu (>= 3.0%) để có biên độ lợi nhuận
 SIDEWAY_SL_ATR_MULT = 1.2         # Cắt lỗ chặt 1.2x ATR khi đánh Sideway (cắt lỗ sớm)
 SIDEWAY_TP_ATR_MULT = 1.3         # Chốt lời mục tiêu 1.3x ATR hoặc tại SMA20 trục giữa
 SIDEWAY_TP_MIN_PCT = 0.022        # Chốt lời tối thiểu +2.2%
 SIDEWAY_MAX_HOLD_BARS = 16        # Giới hạn giữ lệnh tối đa 16 nến 1H (~16 giờ)
+
+# ==============================================================================
+# 📉 CẤU HÌNH GIAO DỊCH BÁN KHỐNG FUTURES (FUTURES SHORT DOWNTREND REGIME)
+# ==============================================================================
+ENABLE_FUTURES_SHORT = True       # Bật nhánh Bán Khống (Short) trong Backtest
+ENABLE_FUTURES_SHORT_LIVE = True  # Bật nhánh Bán Khống (Short) trong Bot Live (Paper/Futures)
+SHORT_ADX_MIN = 25                # ADX tối thiểu để xác nhận đà giảm mạnh (ADX >= 25)
+SHORT_RSI_MIN = 35                # RSI tối thiểu (tránh short đuổi khi đã quá bán)
+SHORT_RSI_MAX = 58                # RSI tối đa (bắt nhịp pullback hồi phục lên kháng cự)
+SHORT_ATR_SL_MULT = 1.4           # Cắt lỗ SL = Entry + 1.4x ATR (nằm trên Entry)
+SHORT_ATR_TP1_MULT = 1.2          # TP1 = Entry - 1.2x ATR (Chốt 35%, dời SL về Entry hòa vốn)
+SHORT_ATR_TP2_MULT = 2.0          # TP2 = Entry - 2.0x ATR hoặc Trailing Stop EMA20 xuống
+SHORT_TP1_SHARE = 0.35            # Tỷ trọng chốt TP1 Short: 35%
+SHORT_TP2_SHARE = 0.65            # Tỷ trọng chốt TP2 Short: 65%
+
+# ==============================================================================
+# 💸 CẤU HÌNH CHI PHÍ GIAO DỊCH & TRƯỢT GIÁ (FEES & SLIPPAGE FRICTION)
+# ==============================================================================
+ENABLE_FEE_AND_SLIPPAGE = True     # Bật tính phí và trượt giá vào PnL thực tế
+TAKER_FEE_PCT = 0.05               # Phí Taker 0.05% mỗi chiều (chuẩn Binance Futures Taker)
+SLIPPAGE_PCT = 0.05                # Trượt giá ước tính 0.05% mỗi chiều khi vào/ra lệnh thị trường
+ROUND_TRIP_FRICTION_PCT = (TAKER_FEE_PCT + SLIPPAGE_PCT) * 2.0 # Tổng chi phí 2 chiều = 0.20% (20 bps)
 
 # ==============================================================================
 # 🛡️ CẤU HÌNH BỘ 3 LỚP GIÁP BẢO VỆ PHÒNG THỦ (DEFENSIVE SHIELDS)
@@ -84,57 +108,70 @@ COOLDOWN_HOURS = 72                    # Thời gian tạm khóa coin (72 giờ 
 # 🎯 CẤU HÌNH TỐI ƯU HÓA ĐẶC THÙ RIÊNG CHO TỪNG ĐỒNG COIN (COIN-SPECIFIC TUNING)
 # ==============================================================================
 COIN_CUSTOM_CONFIG = {
-    'SOL/USDT': {
-        'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.0,
-        'rsi_min': 40, 'rsi_max': 66, 'adx_min': 22, 'vol_mult': 1.1,
-        'tp1_share': 0.3, 'tp2_share': 0.7,
-        'desc': 'Nới SL 1.6x tránh quét râu, TP1 1.0x khóa hòa vốn siêu nhanh (WinRate 76%)'
-    },
-    'XRP/USDT': {
-        'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.5,
-        'rsi_min': 40, 'rsi_max': 66, 'adx_min': 22, 'vol_mult': 0.9,
-        'tp1_share': 0.3, 'tp2_share': 0.7,
-        'desc': 'Bắt nhịp bơm xả, TP1 1.0x an toàn, TP2 3.5x gồng lãi cực đại (PnL +51.7%)'
+    'BTC/USDT': {
+        'desc': 'Top 1 Macro: Long Trend chọn lọc Vol>=1.1 TP2=4.5x, Sideway Box cứng, Short bảo vệ',
+        'long': {'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 4.5, 'rsi_min': 42, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 1.1, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'sideway': {'enabled': True, 'mode': 'BOX_RANGE', 'rsi_max': 35, 'bbw_min': 3.0, 'tp_mult': 1.2, 'sl_mult': 1.2},
+        'short': {'mode': 'TREND_PULLBACK', 'adx_min': 28, 'rsi_min': 42, 'rsi_max': 58, 'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'ETH/USDT': {
-        'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 4.0,
-        'rsi_min': 40, 'rsi_max': 62, 'adx_min': 22, 'vol_mult': 0.9,
-        'tp1_share': 0.3, 'tp2_share': 0.7,
-        'desc': 'Gồng trend DeFi lớn, TP2 4.0x đạt Profit Factor 1.95x'
+        'desc': 'Top 2 Market: Long Trend lợi nhuận cao, Sideway BBL phục hồi, Short RSI Rollover',
+        'long': {'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 4.0, 'rsi_min': 42, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'sideway': {'enabled': True, 'mode': 'BOX_RANGE', 'rsi_max': 35, 'bbw_min': 3.0, 'tp_mult': 1.2, 'sl_mult': 1.2},
+        'short': {'mode': 'RSI_ROLLOVER', 'atr_sl': 1.2, 'tp1_mult': 1.2, 'tp2_mult': 2.2, 'tp1_share': 0.50, 'tp2_share': 0.50}
     },
-    'BTC/USDT': {
-        'atr_sl': 1.2, 'tp1_mult': 1.2, 'tp2_mult': 4.0,
-        'rsi_min': 40, 'rsi_max': 62, 'adx_min': 22, 'vol_mult': 1.1,
-        'tp1_share': 0.3, 'tp2_share': 0.7,
-        'desc': 'Biến động êm, SL chặt 1.2x, TP2 gồng xa 4.0x đạt Profit Factor 1.85x'
+    'SOL/USDT': {
+        'desc': 'High-Beta Momentum: Long bùng nổ TP2=5x, Short ăn sóng xả, Sideway Deep Spring (WR 62.5%, Buffer 0.8x)',
+        'long': {'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 5.0, 'rsi_min': 40, 'rsi_max': 66, 'adx_min': 20, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'sideway': {'enabled': True, 'mode': 'SWEEP_SPRING', 'rsi_max': 28, 'pinbar_min': 0.40, 'bbw_min': 3.0, 'tp_mult': 1.5, 'sl_wick_buf': 0.8, 'require_not_1d_downtrend': True},
+        'short': {'mode': 'TREND_PULLBACK', 'adx_min': 25, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 2.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
+    },
+    'XRP/USDT': {
+        'desc': 'High Volatility: Long đón sóng bơm, Sideway Sweep Spring cực nhạy, Short ăn trọn sóng xả',
+        'long': {'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 66, 'adx_min': 22, 'vol_mult': 0.9, 'tp1_share': 0.3, 'tp2_share': 0.7},
+        'sideway': {'enabled': True, 'mode': 'SWEEP_SPRING', 'rsi_max': 30, 'pinbar_min': 0.45, 'bbw_min': 3.5, 'tp_mult': 1.5, 'sl_wick_buf': 0.2},
+        'short': {'mode': 'TREND_PULLBACK', 'adx_min': 25, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 2.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'BNB/USDT': {
-        'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 3.0,
-        'rsi_min': 40, 'rsi_max': 66, 'adx_min': 22, 'vol_mult': 1.1,
-        'tp1_share': 0.3, 'tp2_share': 0.7,
-        'desc': 'Lọc chặt ADX >= 22 tránh sideway Launchpool, SL 1.6x giữ vị thế vững'
-    },
+        'desc': 'Exchange Defensive: Long Trend Dual-Frame, Sideway Confirmed Bullish Bounce (WR 85%), Short Bearish Engulfing',
+        'long': {'atr_sl': 1.8, 'tp1_mult': 1.4, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 24, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65, 'require_ema20_gt_ema50': True, 'adx_1d_min': 18},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 32, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.0, 'sl_mult': 1.4, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (Close > Open) + Volume gom đáy (WR 85%, Net PnL +31.2%)'},
+        'short': {'mode': 'BEARISH_ENGULFING', 'atr_sl': 1.2, 'tp1_mult': 1.3, 'tp2_mult': 2.5, 'tp1_share': 0.50, 'tp2_share': 0.50, 'vol_mult': 1.05}
+    }
 }
 
 def get_coin_config(symbol: str) -> dict:
     """Trả về cấu hình tối ưu riêng của từng đồng coin (nếu có) hoặc cấu hình chung"""
     custom = COIN_CUSTOM_CONFIG.get(symbol, {})
+    long_c = custom.get('long', {})
+    def pick(key, default):
+        return long_c.get(key, custom.get(key, default))
     return {
-        'atr_sl': custom.get('atr_sl', ATR_SL_MULTIPLIER),
-        'tp1_mult': custom.get('tp1_mult', ATR_TP1_MULTIPLIER),
-        'tp2_mult': custom.get('tp2_mult', ATR_TP2_MULTIPLIER),
-        'rsi_min': custom.get('rsi_min', RSI_MIN),
-        'rsi_max': custom.get('rsi_max', RSI_MAX),
-        'adx_min': custom.get('adx_min', ADX_MIN),
-        'vol_mult': custom.get('vol_mult', VOL_RATIO_MIN),
-        'tp1_share': custom.get('tp1_share', TP1_SHARE),
-        'tp2_share': custom.get('tp2_share', TP2_SHARE),
-        'desc': custom.get('desc', 'Cấu hình Sniper mặc định')
+        'atr_sl': pick('atr_sl', ATR_SL_MULTIPLIER),
+        'tp1_mult': pick('tp1_mult', ATR_TP1_MULTIPLIER),
+        'tp2_mult': pick('tp2_mult', ATR_TP2_MULTIPLIER),
+        'rsi_min': pick('rsi_min', RSI_MIN),
+        'rsi_max': pick('rsi_max', RSI_MAX),
+        'adx_min': pick('adx_min', ADX_MIN),
+        'vol_mult': pick('vol_mult', VOL_RATIO_MIN),
+        'tp1_share': pick('tp1_share', TP1_SHARE),
+        'tp2_share': pick('tp2_share', TP2_SHARE),
+        'desc': custom.get('desc', 'Cấu hình Sniper mặc định'),
+        'long': long_c,
+        'sideway': custom.get('sideway', {}),
+        'short': custom.get('short', {}),
     }
 
 # Cấu hình dự phòng cố định (khi không có ATR)
 STOP_LOSS_PCT = 0.02              # Cắt lỗ 2.0%
 TAKE_PROFIT_PCT = 0.04            # Chốt lời 4.0%
+
+# Cấu hình Phí giao dịch và Trượt giá (Trading Friction & Slippage)
+ENABLE_FEE_AND_SLIPPAGE = True
+TAKER_FEE_PCT = 0.05              # 0.05% phí Taker mỗi chiều (mở/đóng lệnh Futures VIP0)
+SLIPPAGE_PCT = 0.05               # 0.05% trượt giá mỗi chiều ước tính
+# Tổng chi phí 2 chiều (Round-trip friction) = (0.05 + 0.05) * 2 = 0.20% (20 bps)
+ROUND_TRIP_FRICTION_PCT = (TAKER_FEE_PCT + SLIPPAGE_PCT) * 2.0
 
 # Cấu hình thời gian
 SLEEP_INTERVAL_SECONDS = 900      # Quét lại sau mỗi 15 phút

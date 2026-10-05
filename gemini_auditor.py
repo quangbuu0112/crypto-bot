@@ -48,8 +48,15 @@ def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: f
     Tối ưu hóa giải phóng bộ nhớ (Memory-efficient).
     """
     ex_upper = (exchange_name or "binance").upper().strip()
-    sl_pct_desc = f"-{(entry_price - stop_loss)/entry_price*100:.1f}%" if stop_loss else "N/A"
-    tp_pct_desc = f"+{(take_profit - entry_price)/entry_price*100:.1f}%" if take_profit else "N/A"
+    is_short = strategy_type == "FUTURES_SHORT"
+    signal_action = "BÁN KHỐNG (SHORT SIGNAL)" if is_short else "MUA (BUY SIGNAL)"
+
+    if is_short:
+        sl_pct_desc = f"+{(stop_loss - entry_price)/entry_price*100:.1f}%" if stop_loss else "N/A"
+        tp_pct_desc = f"-{(entry_price - take_profit)/entry_price*100:.1f}%" if take_profit else "N/A"
+    else:
+        sl_pct_desc = f"-{(entry_price - stop_loss)/entry_price*100:.1f}%" if stop_loss else "N/A"
+        tp_pct_desc = f"+{(take_profit - entry_price)/entry_price*100:.1f}%" if take_profit else "N/A"
 
     sl_info = f"    • Dự kiến Cắt lỗ (SL): ${stop_loss:.2f} ({sl_pct_desc})\n" if stop_loss else ""
     tp_info = f"    • Dự kiến Chốt lời (TP): ${take_profit:.2f} ({tp_pct_desc})\n" if take_profit else ""
@@ -63,6 +70,14 @@ def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: f
     2. TRÁNH DAO RƠI (FALLING KNIFE): Nếu 3-4 nến gần nhất là nến đỏ thân dài liên tục phá thủng mọi hỗ trợ mà không có lực mua đỡ -> Chọn ngay 'REJECT' (Điểm < 7).
     3. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 8) khi giá đã chững lại đà giảm, RSI quá bán sâu (<= 38), kỳ vọng nhịp hồi phục kỹ thuật về trục giữa SMA20 / Upper BB an toàn.
         """
+    elif strategy_type == "FUTURES_SHORT":
+        strat_header = "CHẾ ĐỘ: BÁN KHỐNG FUTURES (FUTURES SHORT DOWNTREND & RESISTANCE REJECTION)"
+        crit_desc = """
+    === TIÊU CHÍ THẨM ĐỊNH FUTURES SHORT (BÁN KHỐNG) ===
+    1. TRÁNH SHORT ĐÁY / CAPITULATION: Nếu 1-2 nến gần nhất có râu dưới dài rút chân (Bullish Wick / Hammer) hoặc RSI quá bán sâu (< 30) -> Chọn ngay 'REJECT' (Điểm < 7) do rủi ro Short Squeeze.
+    2. KIỂM TRA ĐÀ GIẢM & KHÁNG CỰ: Phê duyệt khi nến đỏ xác nhận gãy hỗ trợ hoặc từ chối tại kháng cự EMA, phe Bán kiểm soát rõ ràng.
+    3. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 8) khi cấu trúc nến suy yếu, không có bẫy thanh khoản mua ngược.
+        """
     else:
         strat_header = "CHẾ ĐỘ: BẮN TỈA THEO XU HƯỚNG (SNIPER TREND FOLLOWING 4H + 1H PULLBACK)"
         crit_desc = """
@@ -74,7 +89,7 @@ def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: f
 
     prompt = f"""
     Bạn là một Chuyên gia Quản trị Rủi ro Quỹ Định Lượng (Quant Portfolio Risk Manager).
-    Hệ thống vừa phát hiện một điểm vào lệnh MUA (BUY SIGNAL) trên sàn **{ex_upper}** cho cặp `{symbol}`.
+    Hệ thống vừa phát hiện một điểm vào lệnh {signal_action} trên sàn **{ex_upper}** cho cặp `{symbol}`.
     {strat_header}
     Mục tiêu tối thượng: THÀ BỎ LỠ CƠ HỘI CHỨ TUYỆT ĐỐI KHÔNG VÀO LỆNH XẤU / RỦI RO CAO.
 

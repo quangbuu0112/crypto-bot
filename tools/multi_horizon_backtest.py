@@ -1,8 +1,4 @@
-"""
-Script chạy Backtest Đa Khung Thời Gian (24 tháng, 12 tháng, 9 tháng, 3 tháng)
-cho Chiến lược Sniper Quality & Phân Tích Tối Ưu Từng Đồng Coin.
-"""
-
+import json
 import os
 import sys
 import pandas as pd
@@ -13,137 +9,102 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 
 import config
-from backtest.back_test import run_symbol_backtest, DEFAULT_PARAMS
+from backtest.back_test import (
+    load_market_data,
+    build_1d_trend,
+    add_4h_indicators,
+    prepare_data,
+    evaluate_signals,
+    trades_stats,
+    DEFAULT_PARAMS
+)
 
-def simulate_portfolio(df_all_trades, initial_capital=500.0, fixed_trade_size=50.0):
-    """Mô phỏng tăng trưởng tài khoản với số tiền đi lệnh cố định"""
-    if df_all_trades.empty:
-        return {
-            "final_balance": initial_capital,
-            "net_profit": 0.0,
-            "roi_pct": 0.0,
-            "max_drawdown_pct": 0.0
-        }
+SYMBOLS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT"]
 
-    # Sắp xếp lệnh theo thời gian vào lệnh
-    df_sorted = df_all_trades.sort_values("entry_time").reset_index(drop=True)
-    balance = initial_capital
-    balance_history = [balance]
+def run_multi_horizon_backtest():
+    print("=" * 95)
+    print("🎯 BÁO CÁO BACKTEST ĐA KHUNG THỜI GIAN (24, 12, 9, 6, 3 THÁNG) TỪ BINANCE SPOT")
+    print("=" * 95)
 
-    for _, row in df_sorted.iterrows():
-        pnl_pct = row["pnl_pct"] / 100.0
-        profit_usd = fixed_trade_size * pnl_pct
-        balance += profit_usd
-        balance_history.append(balance)
+    # 1. Nạp và đánh giá tín hiệu toàn bộ 24 tháng cho 5 coin
+    all_trades_df_list = []
+    
+    for sym in SYMBOLS:
+        df_1d = load_market_data(sym, "1d")
+        df_4h = load_market_data(sym, "4h")
+        df_prepared = prepare_data(df_1d, df_4h, DEFAULT_PARAMS)
+        trades = evaluate_signals(df_prepared, sym, DEFAULT_PARAMS, with_details=True)
+        df_t = pd.DataFrame(trades)
+        if not df_t.empty:
+            df_t["entry_time_dt"] = pd.to_datetime(df_t["entry_time"])
+            all_trades_df_list.append(df_t)
 
-    # Tính Max Drawdown
-    peaks = np.maximum.accumulate(balance_history)
-    drawdowns = (peaks - balance_history) / peaks * 100.0
-    max_dd = np.max(drawdowns)
-
-    net_profit = balance - initial_capital
-    roi_pct = (net_profit / initial_capital) * 100.0
-
-    return {
-        "final_balance": round(balance, 2),
-        "net_profit": round(net_profit, 2),
-        "roi_pct": round(roi_pct, 2),
-        "max_drawdown_pct": round(max_dd, 2)
-    }
-
-def run_multi_horizon():
-    # 1. Chạy backtest toàn bộ dữ liệu 24 tháng cho 5 coin
-    symbols = getattr(config, "SYMBOLS", ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BNB/USDT', 'XRP/USDT'])
-    all_trade_dfs = []
-
-    for sym in symbols:
-        df = run_symbol_backtest(sym, DEFAULT_PARAMS)
-        if not df.empty:
-            df["symbol"] = sym
-            all_trade_dfs.append(df)
-
-    if not all_trade_dfs:
-        print("❌ Không có dữ liệu giao dịch.")
+    if not all_trades_df_list:
+        print("❌ Không có dữ liệu giao dịch nào.")
         return
 
-    full_trades = pd.concat(all_trade_dfs, ignore_index=True)
-    full_trades["entry_time"] = pd.to_datetime(full_trades["entry_time"])
-    full_trades.sort_values("entry_time", inplace=True)
-    full_trades.reset_index(drop=True, inplace=True)
+    full_df = pd.concat(all_trades_df_list, ignore_index=True)
+    max_dt = full_df["entry_time_dt"].max()
 
-    max_date = full_trades["entry_time"].max()
-    print(f"Data end date: {max_date.strftime('%Y-%m-%d %H:%M')}")
+    horizons = [
+        {"name": "24 Tháng (2 Năm Lịch Sử)", "days": 730},
+        {"name": "12 Tháng (1 Năm Gần Nhất)", "days": 365},
+        {"name": "9 Tháng Gần Nhất", "days": 270},
+        {"name": "6 Tháng Gần Nhất", "days": 180},
+        {"name": "3 Tháng Gần Nhất", "days": 90},
+    ]
 
-    horizons = {
-        "24 tháng (Toàn bộ 2 năm)": max_date - timedelta(days=730),
-        "12 tháng (1 năm gần nhất)": max_date - timedelta(days=365),
-        "9 tháng gần nhất": max_date - timedelta(days=270),
-        "3 tháng gần nhất": max_date - timedelta(days=90),
-    }
+    report_summary = []
 
-    results = {}
+    print(f"\n📅 Dữ liệu cập nhật mới nhất từ: {full_df['entry_time_dt'].min().strftime('%Y-%m-%d')} đến {max_dt.strftime('%Y-%m-%d')}\n")
 
-    for name, start_dt in horizons.items():
-        sub_df = full_trades[full_trades["entry_time"] >= start_dt].copy().reset_index(drop=True)
-        total_trades = len(sub_df)
-        wins = int((sub_df["result"] == "WIN").sum())
-        losses = int((sub_df["result"] == "LOSS").sum())
-        decided = wins + losses
-        win_rate = (wins / decided * 100) if decided > 0 else 0.0
+    for h in horizons:
+        cutoff_dt = max_dt - timedelta(days=h["days"])
+        sub_df = full_df[full_df["entry_time_dt"] >= cutoff_dt].copy().reset_index(drop=True)
+        
+        stats = trades_stats(sub_df)
+        
+        # Tính chi tiết từng coin trong horizon này
+        coin_details = {}
+        for sym in SYMBOLS:
+            coin_df = sub_df[sub_df["symbol"] == sym]
+            c_stats = trades_stats(coin_df)
+            coin_details[sym] = c_stats
 
-        total_pnl = float(sub_df["pnl_pct"].sum())
-        gross_profit = float(sub_df[sub_df["pnl_pct"] > 0]["pnl_pct"].sum())
-        gross_loss = abs(float(sub_df[sub_df["pnl_pct"] < 0]["pnl_pct"].sum()))
-        profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else 99.9
+        report_summary.append({
+            "horizon": h["name"],
+            "days": h["days"],
+            "from": cutoff_dt.strftime('%Y-%m-%d'),
+            "to": max_dt.strftime('%Y-%m-%d'),
+            "stats": stats,
+            "coins": coin_details
+        })
 
-        # Mô phỏng vốn $500 với fixed size $50 và $100
-        sim_50 = simulate_portfolio(sub_df, initial_capital=500.0, fixed_trade_size=50.0)
-        sim_100 = simulate_portfolio(sub_df, initial_capital=500.0, fixed_trade_size=100.0)
+    # In Bảng Tổng Hợp So Sánh 5 Khung Thời Gian
+    print(f"{'Khung Thời Gian':<28} | {'Số Lệnh':<8} | {'Thắng/Thua':<12} | {'WinRate':<9} | {'Profit Factor':<14} | {'Tổng PnL':<10}")
+    print("-" * 95)
+    for r in report_summary:
+        st = r["stats"]
+        wl_str = f"{st['wins']}W / {st['losses']}L"
+        print(f"{r['horizon']:<28} | {st['total']:<8} | {wl_str:<12} | {st['win_rate']:>6.1f}%  | {st['profit_factor']:>10.2f}x    | {st['pnl']:>+8.2f}%")
+    print("=" * 95)
 
-        # Thống kê từng coin
-        coin_breakdown = {}
-        for sym in symbols:
-            c_df = sub_df[sub_df["symbol"] == sym]
-            c_total = len(c_df)
-            c_wins = int((c_df["result"] == "WIN").sum())
-            c_losses = int((c_df["result"] == "LOSS").sum())
-            c_decided = c_wins + c_losses
-            c_wr = (c_wins / c_decided * 100) if c_decided > 0 else 0.0
-            c_pnl = float(c_df["pnl_pct"].sum())
-            c_gp = float(c_df[c_df["pnl_pct"] > 0]["pnl_pct"].sum())
-            c_gl = abs(float(c_df[c_df["pnl_pct"] < 0]["pnl_pct"].sum()))
-            c_pf = (c_gp / c_gl) if c_gl > 0 else 99.9
+    # In Chi Tiết Từng Coin Cho Từng Khung Thời Gian
+    for r in report_summary:
+        st = r["stats"]
+        print(f"\n📈 CHI TIẾT HIỆU QUẢ: {r['horizon'].upper()} ({r['from']} -> {r['to']})")
+        print("-" * 80)
+        for sym, c_st in r["coins"].items():
+            if c_st["total"] > 0:
+                print(f"  • {sym:<10}: {c_st['total']:>3} lệnh | WIN {c_st['wins']:>2} / LOSS {c_st['losses']:>2} | WinRate: {c_st['win_rate']:>5.1f}% | PF: {c_st['profit_factor']:>4.2f}x | PnL: {c_st['pnl']:>+7.2f}%")
+            else:
+                print(f"  • {sym:<10}: Không có tín hiệu.")
 
-            coin_breakdown[sym] = {
-                "trades": c_total,
-                "wins": c_wins,
-                "losses": c_losses,
-                "win_rate": round(c_wr, 1),
-                "profit_factor": round(c_pf, 2),
-                "pnl": round(c_pnl, 2),
-            }
-
-        results[name] = {
-            "start_date": start_dt.strftime("%Y-%m-%d"),
-            "end_date": max_date.strftime("%Y-%m-%d"),
-            "total_trades": total_trades,
-            "wins": wins,
-            "losses": losses,
-            "win_rate": round(win_rate, 1),
-            "profit_factor": round(profit_factor, 2),
-            "total_pnl": round(total_pnl, 2),
-            "sim_50": sim_50,
-            "sim_100": sim_100,
-            "coins": coin_breakdown
-        }
-
-    return results
+    # Lưu báo cáo JSON
+    out_json = os.path.join(BASE_DIR, "reports", "multi_horizon_backtest_report.json")
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(report_summary, f, ensure_ascii=False, indent=2)
+    print(f"\n💾 Đã lưu báo cáo chi tiết vào: {out_json}")
 
 if __name__ == "__main__":
-    res = run_multi_horizon()
-    import json
-    os.makedirs(os.path.join(BASE_DIR, "reports"), exist_ok=True)
-    out_path = os.path.join(BASE_DIR, "reports", "multi_horizon_results.json")
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(res, f, ensure_ascii=False, indent=2)
-    print(f"Results saved to: {out_path}")
+    run_multi_horizon_backtest()

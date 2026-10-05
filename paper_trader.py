@@ -124,9 +124,9 @@ def open_paper_trade(symbol: str, entry_price: float, sl_pct: float = None, tp_p
                       tp1_share: float = None, tp2_share: float = None,
                       macro_regime: str = None, fng_summary: str = None, ai_reasoning: str = None,
                       strategy_type: str = "SNIPER_TREND", strategy_desc: str = None,
-                      exchange_name: str = 'binance'):
+                      exchange_name: str = 'binance', side: str = None):
     """
-    Mở một lệnh mua mô phỏng mới theo chuẩn DUAL Regime và Position Sizing Động cho từng sàn (Binance / Bybit).
+    Mở một lệnh mua/bán khống mô phỏng mới theo chuẩn DUAL Regime và Position Sizing Động cho từng sàn (Binance / Bybit).
     """
     ex_name = (exchange_name or 'binance').lower().strip()
     trades = load_trades()
@@ -142,29 +142,53 @@ def open_paper_trade(symbol: str, entry_price: float, sl_pct: float = None, tp_p
     if live_price and live_price > 0:
         actual_entry_price = live_price
 
+    is_short = (side in ("SHORT", "SELL")) or (strategy_type == "FUTURES_SHORT")
+    trade_side = "SHORT" if is_short else "LONG"
+
     # Tính toán lại các mốc TP/SL theo giá vào lệnh thực tế của sàn
-    if sl_pct is not None:
-        calculated_sl = actual_entry_price * (1.0 - (sl_pct / 100.0 if sl_pct > 1.0 else sl_pct))
-    else:
-        calculated_sl = stop_loss if stop_loss is not None else actual_entry_price * 0.98
+    if is_short:
+        if sl_pct is not None:
+            calculated_sl = actual_entry_price * (1.0 + (sl_pct / 100.0 if sl_pct > 1.0 else sl_pct))
+        else:
+            calculated_sl = stop_loss if stop_loss is not None else actual_entry_price * 1.02
 
-    if tp2_pct is not None:
-        calculated_tp2 = actual_entry_price * (1.0 + (tp2_pct / 100.0 if tp2_pct > 1.0 else tp2_pct))
-    else:
-        calculated_tp2 = take_profit_2 if take_profit_2 is not None else (take_profit if take_profit is not None else actual_entry_price * 1.06)
+        if tp2_pct is not None:
+            calculated_tp2 = actual_entry_price * (1.0 - (tp2_pct / 100.0 if tp2_pct > 1.0 else tp2_pct))
+        else:
+            calculated_tp2 = take_profit_2 if take_profit_2 is not None else (take_profit if take_profit is not None else actual_entry_price * 0.94)
 
-    if tp1_pct is not None:
-        calculated_tp1 = actual_entry_price * (1.0 + (tp1_pct / 100.0 if tp1_pct > 1.0 else tp1_pct))
-    else:
-        calculated_tp1 = take_profit_1 if take_profit_1 is not None else (calculated_tp2 if strategy_type == "SIDEWAY_RANGE" else actual_entry_price + (calculated_tp2 - actual_entry_price) * 0.35)
+        if tp1_pct is not None:
+            calculated_tp1 = actual_entry_price * (1.0 - (tp1_pct / 100.0 if tp1_pct > 1.0 else tp1_pct))
+        else:
+            calculated_tp1 = take_profit_1 if take_profit_1 is not None else actual_entry_price - (actual_entry_price - calculated_tp2) * 0.5
 
-    actual_sl_pct = (actual_entry_price - calculated_sl) / actual_entry_price * 100.0
-    actual_tp1_pct = (calculated_tp1 - actual_entry_price) / actual_entry_price * 100.0
-    actual_tp2_pct = (calculated_tp2 - actual_entry_price) / actual_entry_price * 100.0
+        actual_sl_pct = (calculated_sl - actual_entry_price) / actual_entry_price * 100.0
+        actual_tp1_pct = (actual_entry_price - calculated_tp1) / actual_entry_price * 100.0
+        actual_tp2_pct = (actual_entry_price - calculated_tp2) / actual_entry_price * 100.0
+        sl_decimal = (calculated_sl - actual_entry_price) / actual_entry_price if actual_entry_price > 0 else 0.02
+    else:
+        if sl_pct is not None:
+            calculated_sl = actual_entry_price * (1.0 - (sl_pct / 100.0 if sl_pct > 1.0 else sl_pct))
+        else:
+            calculated_sl = stop_loss if stop_loss is not None else actual_entry_price * 0.98
+
+        if tp2_pct is not None:
+            calculated_tp2 = actual_entry_price * (1.0 + (tp2_pct / 100.0 if tp2_pct > 1.0 else tp2_pct))
+        else:
+            calculated_tp2 = take_profit_2 if take_profit_2 is not None else (take_profit if take_profit is not None else actual_entry_price * 1.06)
+
+        if tp1_pct is not None:
+            calculated_tp1 = actual_entry_price * (1.0 + (tp1_pct / 100.0 if tp1_pct > 1.0 else tp1_pct))
+        else:
+            calculated_tp1 = take_profit_1 if take_profit_1 is not None else (calculated_tp2 if strategy_type == "SIDEWAY_RANGE" else actual_entry_price + (calculated_tp2 - actual_entry_price) * 0.35)
+
+        actual_sl_pct = (actual_entry_price - calculated_sl) / actual_entry_price * 100.0
+        actual_tp1_pct = (calculated_tp1 - actual_entry_price) / actual_entry_price * 100.0
+        actual_tp2_pct = (calculated_tp2 - actual_entry_price) / actual_entry_price * 100.0
+        sl_decimal = (actual_entry_price - calculated_sl) / actual_entry_price if actual_entry_price > 0 else 0.02
 
     # Tính toán Position Sizing dựa trên số dư riêng của sàn đó
     current_bal = get_current_paper_balance(ex_name)
-    sl_decimal = (actual_entry_price - calculated_sl) / actual_entry_price if actual_entry_price > 0 else 0.02
     sizing_info = config.calculate_position_size(current_bal, sl_decimal)
     position_size_usdt = sizing_info["position_size_usdt"]
 
@@ -186,8 +210,9 @@ def open_paper_trade(symbol: str, entry_price: float, sl_pct: float = None, tp_p
         "id": trade_id,
         "exchange": ex_name,
         "symbol": symbol,
+        "side": trade_side,
         "strategy_type": strategy_type,
-        "strategy_desc": strategy_desc or ("🎯 SNIPER TREND" if strategy_type == "SNIPER_TREND" else "📦 SIDEWAY RANGE"),
+        "strategy_desc": strategy_desc or ("📉 FUTURES SHORT" if is_short else ("🎯 SNIPER TREND" if strategy_type == "SNIPER_TREND" else "📦 SIDEWAY RANGE")),
         "position_size_usdt": position_size_usdt,
         "risk_usd": sizing_info["risk_usd"],
         "risk_pct": sizing_info["risk_pct"],
@@ -269,6 +294,86 @@ def check_and_update_paper_trades():
                     t['pnl_usd'] = round(pos_size * (pnl_pct / 100.0), 2)
                     t['closed_at'] = now_str
                     events.append((t, f"{ex_tag} 🔴 [SIDEWAY] CẮT LỖ THỦNG BIÊN (-{abs(t['pnl_pct']):.1f}% | -${abs(t['pnl_usd']):,.2f})"))
+
+            # =========================================================
+            # XỬ LÝ VỊ THẾ BÁN KHỐNG FUTURES SHORT
+            # =========================================================
+            elif t.get('side') == 'SHORT' or strat_type == "FUTURES_SHORT":
+                tp1_target = float(t.get('take_profit_1', entry_price * 0.98))
+                tp2_target = float(t.get('take_profit_2', entry_price * 0.94))
+                tp1_share = float(t.get('tp1_share', getattr(config, 'SHORT_TP1_SHARE', 0.5)))
+                tp2_share = float(t.get('tp2_share', getattr(config, 'SHORT_TP2_SHARE', 0.5)))
+
+                if not t.get('tp1_hit', False):
+                    # Short: Chạm TP1 khi giá giảm xuống <= tp1_target
+                    if current_price <= tp1_target:
+                        t['tp1_hit'] = True
+                        t['tp1_hit_at'] = now_str
+                        t['tp1_price'] = current_price
+                        t['stop_loss'] = entry_price # Dời SL về Entry hòa vốn
+                        tp1_gain_usd = round(pos_size * tp1_share * (t.get('tp1_pct', 0) / 100.0), 2)
+
+                        events.append((
+                            t,
+                            f"{ex_tag} 📉 [SHORT] CHỐT LỜI {tp1_share*100:.0f}% VỊ THẾ (TP1: +{t.get('tp1_pct', 0):.1f}% | +${tp1_gain_usd:,.2f})\n🛡️ ĐÃ TỰ ĐỘNG DỜI STOP LOSS VỀ GIÁ ENTRY (${entry_price:,.2f}) - RỦI RO = 0%!"
+                        ))
+
+                    # Chưa chạm TP1 mà chạm Stop Loss ban đầu (giá tăng vượt SL)
+                    elif current_price >= float(t['stop_loss']):
+                        t['status'] = 'CLOSED_SL'
+                        t['close_price'] = current_price
+                        pnl_pct = -(current_price - entry_price) / entry_price * 100.0
+                        t['pnl_pct'] = round(pnl_pct, 2)
+                        t['pnl_usd'] = round(pos_size * (pnl_pct / 100.0), 2)
+                        t['closed_at'] = now_str
+                        events.append((t, f"{ex_tag} 🔴 [SHORT] CẮT LỖ STOP LOSS (-{abs(t['pnl_pct']):.1f}% | -${abs(t['pnl_usd']):,.2f})"))
+
+                else:
+                    # GIAI ĐOẠN RUNNER CHO SHORT: Bám EMA20 dốc xuống
+                    now_ts = int(time.time())
+                    if getattr(config, 'ENABLE_EMA20_TRAILING_RUNNER', True):
+                        runner_ctx = signal_engine.get_runner_technical_context(symbol, ex_name)
+                        if runner_ctx and 'ema20_4h' in runner_ctx:
+                            ema20_val = runner_ctx['ema20_4h']
+                            # Kéo Stop Loss xuống bám sát EMA20 nhưng không bao giờ cao hơn giá Entry
+                            new_trailing_sl = min(float(t.get('stop_loss', entry_price)), entry_price, ema20_val)
+                            if new_trailing_sl < float(t.get('stop_loss', entry_price)):
+                                t['stop_loss'] = round(new_trailing_sl, 4)
+                                t['trailing_ema20'] = round(ema20_val, 4)
+
+                    # Chạm TP2 Runner Cố Định (giá giảm sâu)
+                    if current_price <= tp2_target:
+                        t['status'] = 'CLOSED_TP2'
+                        t['close_price'] = current_price
+                        tp1_pnl = float(t.get('tp1_pct', 0))
+                        tp2_pnl = (entry_price - current_price) / entry_price * 100.0
+                        t['pnl_pct'] = round(tp1_share * tp1_pnl + tp2_share * tp2_pnl, 2)
+                        t['pnl_usd'] = round(pos_size * (t['pnl_pct'] / 100.0), 2)
+                        t['closed_at'] = now_str
+                        events.append((t, f"{ex_tag} 🏆 [SHORT RUNNER] CHỐT LỜI TOÀN BỘ TP2 (+{t['pnl_pct']:.1f}% | +${t['pnl_usd']:,.2f})"))
+
+                    # Quay đầu tăng vượt Trailing Stop Loss (EMA20 hoặc Entry hòa vốn)
+                    elif current_price >= float(t['stop_loss']):
+                        is_trailing_profit = float(t['stop_loss']) < (entry_price * 0.998)
+                        t['status'] = 'CLOSED_TRAILING_EMA' if is_trailing_profit else 'CLOSED_BE'
+                        t['close_price'] = current_price
+                        tp1_pnl = float(t.get('tp1_pct', 0))
+                        locked_exit_pct = (entry_price - float(t['stop_loss'])) / entry_price * 100.0
+                        t['pnl_pct'] = round(tp1_share * tp1_pnl + tp2_share * max(0.0, locked_exit_pct), 2)
+                        t['pnl_usd'] = round(pos_size * (t['pnl_pct'] / 100.0), 2)
+                        t['closed_at'] = now_str
+
+                        if is_trailing_profit:
+                            events.append((
+                                t,
+                                f"{ex_tag} 🚀 [SHORT TRAILING EMA20] ĐÃ KHÓA LỢI NHUẬN (+{t['pnl_pct']:.1f}% | +${t['pnl_usd']:,.2f})\n"
+                                f"🛡️ Stop Loss đã bám theo đường EMA20 (${float(t['stop_loss']):,.2f}) an toàn!"
+                            ))
+                        else:
+                            events.append((
+                                t,
+                                f"{ex_tag} 🛡️ [SHORT] QUAY ĐẦU CHẠM HÒA VỐN ENTRY (LÃI TRỌN TP1: +{t['pnl_pct']:.1f}% | +${t['pnl_usd']:,.2f})"
+                            ))
 
             # =========================================================
             # XỬ LÝ VỊ THẾ SNIPER TREND (TP1 35% + TP2 RUNNER 65%)

@@ -1,21 +1,50 @@
-# Environment variables (contains secret API keys)
+# ==============================================================================
+# 🔐 SECRETS & ENVIRONMENT VARIABLES (Bảo mật API Keys)
+# ==============================================================================
 .env
 .env.*
+*.pem
+*.key
 
-# Python Virtual Environment & Cache
+# ==============================================================================
+# 🐍 PYTHON CACHES & VIRTUAL ENVIRONMENTS
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
 .venv/
 venv/
 env/
-__pycache__/
-*.pyc
+ENV/
+*.egg-info/
+.pytest_cache/
 
-# Temporary scratch & debug files
+# ==============================================================================
+# 📊 DOWNLOADED MARKET DATA (Dữ liệu nến đã tải về - Không commit)
+# ==============================================================================
+data/
+data/market/
+*.json.gz
+
+# ==============================================================================
+# 🧪 RESEARCH & EXPERIMENTAL SCRIPTS (File thử nghiệm, nháp, research)
+# ==============================================================================
 scratch/
 charts/
+test_order.py
 
-# Generated local trade logs & reports
+# ==============================================================================
+# 📈 GENERATED REPORTS & RUNTIME STATE (Báo cáo sinh ra & Trạng thái chạy bot)
+# ==============================================================================
+reports/
 paper_trades.json
-reports/crypto_summary.xlsx
-reports/live_paper_performance.csv
+*.log
 
-
+# ==============================================================================
+# 💻 IDE & SYSTEM CACHES
+# ==============================================================================
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
