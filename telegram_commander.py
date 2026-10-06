@@ -144,18 +144,26 @@ def handle_balance_command(chat_id: str):
                 coin_qty = (pos_usd / entry_p) if entry_p > 0 else 0.0
                 curr_p = get_live_exchange_price(sym, ex_name) or entry_p
                 
-                unrealized_pct = ((curr_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 0.0
+                is_short = t.get('strategy_type') == 'FUTURES_SHORT' or t.get('side') in ('SHORT', 'SELL')
+                if is_short:
+                    unrealized_pct = ((entry_p - curr_p) / entry_p * 100.0) if entry_p > 0 else 0.0
+                    strat_tag = "📉 Short"
+                    action_label = "Đã bán (Short)"
+                else:
+                    unrealized_pct = ((curr_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 0.0
+                    strat_tag = "🎯 Trend" if t.get('strategy_type') == 'SNIPER_TREND' else "📦 Sideway"
+                    action_label = "Đã mua (Long)"
+
                 unrealized_usd = pos_usd * (unrealized_pct / 100.0)
                 pnl_icon = "🟢" if unrealized_pct >= 0 else "🔴"
-                
-                strat_tag = "🎯 Trend" if t.get('strategy_type') == 'SNIPER_TREND' else "📦 Sideway"
                 tp1_info = " (✅ Đã chốt TP1)" if t.get('tp1_hit') else ""
-                
+                target_tp_val = float(t.get('take_profit_2', t.get('take_profit', 0)))
+
                 res += (
                     f"  {pnl_icon} *{sym}* `[{strat_tag}]`{tp1_info}\n"
-                    f"    ├─ Đã mua: `💵 ${pos_usd:,.2f} USDT` ({coin_qty:.4f} {sym.split('/')[0]} @ `${entry_p:,.2f}`)\n"
+                    f"    ├─ {action_label}: `💵 ${pos_usd:,.2f} USDT` ({coin_qty:.4f} {sym.split('/')[0]} @ `${entry_p:,.2f}`)\n"
                     f"    ├─ Giá hiện tại: `${curr_p:,.2f}` | Lãi/Lỗ: *`{unrealized_pct:+.2f}%`* (`{unrealized_usd:+,.2f} USDT`)\n"
-                    f"    └─ Cắt lỗ (SL): `${float(t.get('stop_loss', 0)):,.2f}` | TP: `${float(t.get('take_profit_2', t.get('take_profit', 0))):,.2f}`\n"
+                    f"    └─ Cắt lỗ (SL): `${float(t.get('stop_loss', 0)):,.2f}` | TP: `${target_tp_val:,.2f}`\n"
                 )
             res += "\n"
         return res, in_trade_usd, free_cash_usd
@@ -209,8 +217,17 @@ def handle_orders_command(chat_id: str):
     msg = "📜 *BÁO CÁO VỊ THẾ & LỊCH SỬ LỆNH (DUAL-EXCHANGE)* 📜\n\n"
 
     def format_open_trade(t):
-        strat_icon = "🎯" if t.get("strategy_type") == "SNIPER_TREND" else "📦"
-        strat_label = "SNIPER TREND" if t.get("strategy_type") == "SNIPER_TREND" else "SIDEWAY RANGE"
+        is_short = t.get("strategy_type") == "FUTURES_SHORT" or t.get("side") in ("SHORT", "SELL")
+        if is_short:
+            strat_icon = "📉"
+            strat_label = "FUTURES SHORT"
+        elif t.get("strategy_type") == "SIDEWAY_RANGE":
+            strat_icon = "📦"
+            strat_label = "SIDEWAY RANGE"
+        else:
+            strat_icon = "🎯"
+            strat_label = "SNIPER TREND"
+
         pos_sz = t.get('position_size_usdt', getattr(config, 'ORDER_AMOUNT_USDT', 50.0))
         risk_u = t.get('risk_usd', 0.0)
         risk_p = t.get('risk_pct', 0.0)
@@ -220,20 +237,34 @@ def handle_orders_command(chat_id: str):
             return (
                 f"• {strat_icon} *{t['symbol']}* `[{strat_label}]` (AI: `{t.get('ai_score', 'N/A')}/10`)\n"
                 f"  ├─ Khối lượng vào: `{size_desc}`\n"
-                f"  ├─ Giá vào (Entry): `${t['entry_price']:,.2f}`\n"
+                f"  ├─ Giá Mua (Entry): `${t['entry_price']:,.2f}`\n"
                 f"  ├─ TP: `${t.get('take_profit', 0):,.2f}` (+{t.get('tp_pct', 0):.1f}%)\n"
                 f"  ├─ Cắt lỗ SL: `${t.get('stop_loss', 0):,.2f}` (-{t.get('sl_pct', 0):.1f}%)\n"
                 f"  └─ Mở lúc: `{t.get('opened_at', 'N/A')}`\n"
             )
-        else:
-            tp1_share_pct = int(t.get('tp1_share', 0.3) * 100)
-            tp2_share_pct = int(t.get('tp2_share', 0.7) * 100)
+        elif is_short:
+            tp1_share_pct = int(t.get('tp1_share', 0.35) * 100)
+            tp2_share_pct = int(t.get('tp2_share', 0.65) * 100)
             tp1_status = f"✅ ĐÃ CHỐT {tp1_share_pct}%" if t.get("tp1_hit") else f"${t.get('take_profit_1', t.get('take_profit', 0)):,.2f} (+{t.get('tp1_pct', 0):.1f}%)"
             sl_desc = f"${t.get('stop_loss', 0):,.2f} (🛡️ Hòa vốn Entry)" if t.get("tp1_hit") else f"${t.get('stop_loss', 0):,.2f} (-{t.get('sl_pct', 0):.1f}%)"
             return (
                 f"• {strat_icon} *{t['symbol']}* `[{strat_label}]` (AI: `{t.get('ai_score', 'N/A')}/10`)\n"
                 f"  ├─ Khối lượng vào: `{size_desc}`\n"
-                f"  ├─ Giá vào (Entry): `${t['entry_price']:,.2f}`\n"
+                f"  ├─ Giá Bán (Short Entry): `${t['entry_price']:,.2f}`\n"
+                f"  ├─ TP1 (Chốt {tp1_share_pct}%): `{tp1_status}`\n"
+                f"  ├─ TP2 (Gồng {tp2_share_pct}%): `${t.get('take_profit_2', t.get('take_profit', 0)):,.2f}` (+{t.get('tp2_pct', t.get('tp_pct', 0)):.1f}%)\n"
+                f"  ├─ Cắt lỗ SL: `{sl_desc}`\n"
+                f"  └─ Mở lúc: `{t.get('opened_at', 'N/A')}`\n"
+            )
+        else:
+            tp1_share_pct = int(t.get('tp1_share', 0.35) * 100)
+            tp2_share_pct = int(t.get('tp2_share', 0.65) * 100)
+            tp1_status = f"✅ ĐÃ CHỐT {tp1_share_pct}%" if t.get("tp1_hit") else f"${t.get('take_profit_1', t.get('take_profit', 0)):,.2f} (+{t.get('tp1_pct', 0):.1f}%)"
+            sl_desc = f"${t.get('stop_loss', 0):,.2f} (🛡️ Hòa vốn Entry)" if t.get("tp1_hit") else f"${t.get('stop_loss', 0):,.2f} (-{t.get('sl_pct', 0):.1f}%)"
+            return (
+                f"• {strat_icon} *{t['symbol']}* `[{strat_label}]` (AI: `{t.get('ai_score', 'N/A')}/10`)\n"
+                f"  ├─ Khối lượng vào: `{size_desc}`\n"
+                f"  ├─ Giá Mua (Entry): `${t['entry_price']:,.2f}`\n"
                 f"  ├─ TP1 (Chốt {tp1_share_pct}%): `{tp1_status}`\n"
                 f"  ├─ TP2 (Gồng {tp2_share_pct}%): `${t.get('take_profit_2', t.get('take_profit', 0)):,.2f}` (+{t.get('tp2_pct', t.get('tp_pct', 0)):.1f}%)\n"
                 f"  ├─ Cắt lỗ SL: `{sl_desc}`\n"
@@ -263,7 +294,12 @@ def handle_orders_command(chat_id: str):
             pnl_sign = f"+{pnl:.1f}%" if pnl >= 0 else f"{pnl:.1f}%"
             pnl_usd_val = t.get("pnl_usd")
             usd_sign = f" (+${pnl_usd_val:,.2f})" if (pnl_usd_val is not None and pnl_usd_val >= 0) else (f" (-${abs(pnl_usd_val):,.2f})" if pnl_usd_val is not None else "")
-            s_type = "🎯 Trend" if t.get("strategy_type") == "SNIPER_TREND" else "📦 Sideway"
+            if t.get("strategy_type") == "FUTURES_SHORT" or t.get("side") in ("SHORT", "SELL"):
+                s_type = "📉 Short"
+            elif t.get("strategy_type") == "SIDEWAY_RANGE":
+                s_type = "📦 Sideway"
+            else:
+                s_type = "🎯 Trend"
             msg += (
                 f"{status_icon} `[{ex_tag}]` *{t['symbol']}* ({s_type}) | `{t.get('status')}`\n"
                 f"  ├─ PnL: *{pnl_sign}*{usd_sign} | Entry: `${t['entry_price']:,.2f}` -> Đóng: `${t.get('close_price', 0):,.2f}`\n"
@@ -281,13 +317,20 @@ def handle_market_command(chat_id: str):
         reply_telegram(chat_id, "❌ Không thể lấy dữ liệu bối cảnh thị trường.")
         return
 
-    status_str = "🟢 AN TOÀN VÀO LỆNH (DUAL)" if market_health.can_open_trades else "🔴 KHÓA LỆNH MUA (RỦI RO CAO)"
+    can_long = market_health.can_open_trades
+    can_short = getattr(market_health, 'can_open_short', True)
+    status_long = "🟢 AN TOÀN VÀO LỆNH LONG" if can_long else "🔴 KHÓA LỆNH LONG (RỦI RO CAO)"
+    status_short = "🟢 CHO PHÉP SHORT HEDGE" if can_short else "⚪ TẮT SHORT"
+    min_score_long = market_health.min_confidence_score
+    min_score_short = getattr(market_health, 'min_confidence_score_short', 7)
+
     msg = (
         "🌐 *BÁO CÁO MACRO GATEKEEPER* 🌐\n\n"
-        f"• *Trạng thái:* *{status_str}*\n"
+        f"• *Lệnh Mua (Long):* *{status_long}*\n"
+        f"• *Lệnh Bán (Short):* *{status_short}*\n"
         f"• *Chế độ thị trường:* `{market_health.market_regime}`\n"
         f"• *Tâm lý F&G:* {market_health.fng_summary}\n"
-        f"• *Điểm AI tối thiểu:* `{market_health.min_confidence_score}/10`\n\n"
+        f"• *Điểm AI tối thiểu:* `Long >={min_score_long}/10` | `Short >={min_score_short}/10`\n\n"
         f"🧠 *Nhận định BTC:* {market_health.summary}"
     )
     reply_telegram(chat_id, msg)
@@ -432,9 +475,10 @@ def handle_status_command(chat_id: str):
         f"• *Chế độ giao dịch:* `Dual-Exchange Parallel Paper Trading`\n"
         f"  ├─ 🏦 *Sàn chạy song song:* `{exchanges_str}`\n"
         f"  └─ 💵 *Vốn giả lập:* `${cap_per_ex:,.0f} USDT / sàn` (Tổng `$1,000 USDT`)\n"
-        f"• *Chiến lược:* `DUAL REGIME: {dual_mode}`\n"
-        f"  ├─ 🎯 *Trend:* `30% TP1 / 70% TP2 (SL ATR tối ưu)`\n"
-        f"  └─ 📦 *Sideway:* `Bắt đáy Lower BB + RSI <= 38 (TP SMA20)`\n"
+        f"• *Chiến lược:* `TRI-MODE: Trend + Sideway + Futures Short`\n"
+        f"  ├─ 🎯 *Trend:* `35% TP1 (Hòa vốn) / 65% TP2 (Trailing EMA20)`\n"
+        f"  ├─ 📦 *Sideway:* `Spring / Confirmed Bounce / Box Range (TP 1-1.5x ATR)`\n"
+        f"  └─ 📉 *Short:* `Futures Short khi Downtrend / Bearish Engulfing`\n"
         f"• *Quản trị Vốn:* `{sizing_desc}`\n"
         f"• *Thời gian chạy (Uptime):* `{hours}h {minutes}m {seconds}s`\n"
         f"• *Chu kỳ quét:* Mỗi `{config.SLEEP_INTERVAL_SECONDS // 60} phút`\n"

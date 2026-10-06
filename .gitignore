@@ -15,22 +15,13 @@ __pycache__/
 .venv/
 venv/
 env/
-ENV/
-*.egg-info/
-.pytest_cache/
+__pycache__/
+*.pyc
 
-# ==============================================================================
-# 📊 DOWNLOADED MARKET DATA (Dữ liệu nến đã tải về - Không commit)
-# ==============================================================================
-data/
-data/market/
-*.json.gz
-
-# ==============================================================================
-# 🧪 RESEARCH & EXPERIMENTAL SCRIPTS (File thử nghiệm, nháp, research)
-# ==============================================================================
+# Temporary scratch & debug files
 scratch/
 charts/
+data/
 test_order.py
 
 # ==============================================================================
@@ -48,3 +39,6 @@ paper_trades.json
 .DS_Store
 Thumbs.db
 desktop.ini
+performance.csv
+
+

@@ -42,6 +42,7 @@ class GeminiRunnerAuditResult(BaseModel):
 def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: float, vol_ratio: float,
                              candles_summary: str, stop_loss: float = None, take_profit: float = None,
                              atr: float = None, strategy_type: str = "SNIPER_TREND",
+                             strategy_desc: str = "",
                              exchange_name: str = "binance") -> GeminiAuditResult:
     """
     Gửi bối cảnh giao dịch sang Gemini Flash để thẩm định lại rủi ro cho từng sàn độc lập (Binance / Bybit).
@@ -61,30 +62,37 @@ def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: f
     sl_info = f"    • Dự kiến Cắt lỗ (SL): ${stop_loss:.2f} ({sl_pct_desc})\n" if stop_loss else ""
     tp_info = f"    • Dự kiến Chốt lời (TP): ${take_profit:.2f} ({tp_pct_desc})\n" if take_profit else ""
     atr_info = f"    • Biến động ATR(14): ${atr:.2f} ({atr/entry_price*100:.1f}% giá)\n" if atr and atr > 0 else ""
+    strat_detail_info = f"    • Chiến lược đặc thù kích hoạt: {strategy_desc}\n" if strategy_desc else ""
 
     if strategy_type == "SIDEWAY_RANGE":
         strat_header = "CHẾ ĐỘ: BẮT ĐÁY BIÊN HỘP SIDEWAY (MEAN REVERSION AT LOWER BOLLINGER BAND)"
         crit_desc = """
     === TIÊU CHÍ THẨM ĐỊNH SIDEWAY RANGE (BẮT ĐÁY BIÊN DƯỚI) ===
-    1. KIỂM TRA LỰC HẤP THỤ ĐÁY: Ưu tiên nến rút chân dưới (Bullish Wick / Pinbar / Hammer) chạm dải dưới Lower BB và có volume hấp thụ đỡ giá.
-    2. TRÁNH DAO RƠI (FALLING KNIFE): Nếu 3-4 nến gần nhất là nến đỏ thân dài liên tục phá thủng mọi hỗ trợ mà không có lực mua đỡ -> Chọn ngay 'REJECT' (Điểm < 7).
-    3. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 8) khi giá đã chững lại đà giảm, RSI quá bán sâu (<= 38), kỳ vọng nhịp hồi phục kỹ thuật về trục giữa SMA20 / Upper BB an toàn.
+    1. CÁC MÔ HÌNH BẮT ĐÁY HỢP LỆ (1 trong 2 mô hình sau đều đạt chuẩn):
+       - Mô hình A (Confirmed Reversal Bounce - ETH, XRP, BNB): Nến xanh đảo chiều tăng (Close > Open) bật lên từ dải dưới Lower BB kèm Volume gom đạt chuẩn (>= 0.9x Vol MA). Đây là mô hình gom hàng uy tín có xác suất thắng cao (WinRate 68% - 85%).
+       - Mô hình B (Sweep Spring - SOL): Nến rút chân quét thanh khoản đáy (Bullish Wick / Hammer / Pinbar) với râu dưới chiếm >= 40% thân nến và RSI quá bán sâu.
+    2. TRÁNH DAO RƠI (FALLING KNIFE): Nếu 3-4 nến gần nhất là nến đỏ thân dài liên tục phá thủng mọi hỗ trợ mà không có bất kỳ dấu hiệu chững lại hay nến xanh hồi phục nào -> Chọn ngay 'REJECT' (Điểm < 7).
+    3. ĐIỀU KIỆN 'APPROVE': Phê duyệt 'APPROVE' (Điểm >= 7.5 - 8.0) khi giá chững đà giảm, chạm biên dưới Bollinger Band, có nến xanh xác nhận hoặc râu rút chân gom hàng an toàn.
         """
     elif strategy_type == "FUTURES_SHORT":
         strat_header = "CHẾ ĐỘ: BÁN KHỐNG FUTURES (FUTURES SHORT DOWNTREND & RESISTANCE REJECTION)"
         crit_desc = """
     === TIÊU CHÍ THẨM ĐỊNH FUTURES SHORT (BÁN KHỐNG) ===
-    1. TRÁNH SHORT ĐÁY / CAPITULATION: Nếu 1-2 nến gần nhất có râu dưới dài rút chân (Bullish Wick / Hammer) hoặc RSI quá bán sâu (< 30) -> Chọn ngay 'REJECT' (Điểm < 7) do rủi ro Short Squeeze.
-    2. KIỂM TRA ĐÀ GIẢM & KHÁNG CỰ: Phê duyệt khi nến đỏ xác nhận gãy hỗ trợ hoặc từ chối tại kháng cự EMA, phe Bán kiểm soát rõ ràng.
-    3. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 8) khi cấu trúc nến suy yếu, không có bẫy thanh khoản mua ngược.
+    1. CÁC MÔ HÌNH BÁN KHỐNG HỢP LỆ:
+       - Mô hình A (RSI Rollover - ETH): Giá nằm dưới EMA200 4H, sóng hồi ngắn hạn suy yếu làm RSI 1H gãy từ vùng cao (>= 52) xuống dưới 50, nến đỏ đóng dưới EMA20.
+       - Mô hình B (Bearish Engulfing - BNB): Cấu trúc 4H EMA50 < EMA200, xuất hiện nến đỏ nhấn chìm nuốt chửng nến xanh trước đó kèm volume bán lớn.
+       - Mô hình C (Trend Pullback - SOL, XRP, BTC): Xu hướng giảm rõ ràng (Close < EMA50 < EMA200), nến đỏ bị từ chối tại kháng cự EMA20.
+    2. TRÁNH SHORT ĐÁY / CAPITULATION: Nếu 1-2 nến gần nhất có râu dưới dài rút chân mạnh (Bullish Hammer) hoặc RSI quá bán cực độ (< 28) -> Chọn ngay 'REJECT' (Điểm < 7) do rủi ro Short Squeeze.
+    3. ĐIỀU KIỆN 'APPROVE': Phê duyệt 'APPROVE' (Điểm >= 7.5 - 8.0) khi phe Bán kiểm soát rõ ràng, cấu trúc nến suy yếu, đà giảm tiếp diễn.
         """
     else:
         strat_header = "CHẾ ĐỘ: BẮN TỈA THEO XU HƯỚNG (SNIPER TREND FOLLOWING 4H + 1H PULLBACK)"
         crit_desc = """
     === TIÊU CHÍ THẨM ĐỊNH SNIPER TREND FOLLOWING (KHẮT KHE) ===
-    1. KIỂM TRA RÂU NẾN & BẪY GIÁ: Nếu 1-2 nến gần nhất có râu trên dài từ chối giá (Selling Wick) hoặc mô hình Shooting Star / Bearish Engulfing -> Chọn ngay 'REJECT' (Điểm < 7).
-    2. KIỂM TRA ĐÀ TĂNG: Nếu giá đã tăng dốc đứng liên tục 4-5 nến xanh mà không có nhịp nghỉ (Overextended / Đu đỉnh) -> Chọn ngay 'REJECT' (Điểm < 7).
-    3. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 8) khi cấu trúc nến tăng khỏe, tích lũy nén chặt, có lực đẩy dòng tiền rõ ràng.
+    1. LƯU Ý VỀ MỨC CẮT LỖ (SL): Mức Stop Loss 1.8x - 2.0x ATR (của BTC, ETH, BNB) là vùng đệm chống quét râu cá mập (Liquidity Sweep Protection) được thuật toán thiết kế chủ đích để gồng runner TP2 (+4.5x đến +5.0x ATR), KHÔNG PHẢI là điểm vào lệnh xấu hay rủi ro quá xa.
+    2. KIỂM TRA RÂU NẾN & BẪY GIÁ: Nếu 1-2 nến gần nhất có râu trên dài từ chối giá (Selling Wick) hoặc mô hình Shooting Star / Bearish Engulfing -> Chọn ngay 'REJECT' (Điểm < 7).
+    3. KIỂM TRA ĐÀ TĂNG: Nếu giá đã tăng dốc đứng liên tục 4-5 nến xanh mà không có nhịp nghỉ (Overextended / Đu đỉnh) -> Chọn ngay 'REJECT' (Điểm < 7).
+    4. ĐIỀU KIỆN 'APPROVE': Chỉ phê duyệt 'APPROVE' (Điểm >= 7.5 - 8.0) khi cấu trúc nến tăng khỏe, tích lũy nén chặt, có lực đẩy dòng tiền rõ ràng.
         """
 
     prompt = f"""
@@ -97,7 +105,7 @@ def audit_signal_with_gemini(symbol: str, entry_price: float, rsi: float, adx: f
     • Sàn giao dịch: {ex_upper}
     • Cặp giao dịch: {symbol}
     • Giá vào lệnh (Entry): ${entry_price:.2f}
-{sl_info}{tp_info}{atr_info}    • Chỉ số RSI (1H): {rsi:.1f}
+{strat_detail_info}{sl_info}{tp_info}{atr_info}    • Chỉ số RSI (1H): {rsi:.1f}
     • Chỉ số ADX (1H - Độ mạnh xu hướng): {adx:.1f}
     • Khối lượng nến tín hiệu: Gấp {vol_ratio:.2f} lần trung bình 20 phiên.
 

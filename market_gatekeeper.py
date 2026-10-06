@@ -29,10 +29,18 @@ class MarketHealthReport(BaseModel):
         description="Chế độ thị trường: 'BULLISH_SAFE', 'CHOPPY_CAUTION', hoặc 'BEARISH_DANGER'"
     )
     can_open_trades: bool = Field(
-        description="True nếu an toàn để mở lệnh mua Altcoin, False nếu BTC đang xấu/rủi ro cao"
+        description="True nếu an toàn để mở vị thế MUA (Long Trend / Sideway Bounce), False nếu BTC sập rủi ro cao"
+    )
+    can_open_short: bool = Field(
+        default=True,
+        description="True nếu an toàn và thuận lợi để mở vị thế BÁN KHỐNG (Futures Short)"
     )
     min_confidence_score: int = Field(
-        description="Ngưỡng điểm tin cậy AI tối thiểu cho Altcoin (7 nếu BULLISH_SAFE, 8 nếu CHOPPY_CAUTION, 10 nếu BEARISH_DANGER)"
+        description="Ngưỡng điểm tin cậy AI tối thiểu cho lệnh Mua Altcoin (7 nếu BULLISH_SAFE, 8 nếu CHOPPY_CAUTION, 10 nếu BEARISH_DANGER)"
+    )
+    min_confidence_score_short: int = Field(
+        default=7,
+        description="Ngưỡng điểm tin cậy AI tối thiểu cho lệnh Bán Khống Short (7 nếu BEARISH_DANGER/CHOPPY, 8 nếu BULLISH)"
     )
     fng_summary: str = Field(
         description="Đánh giá ngắn gọn về chỉ số Fear & Greed"
@@ -68,8 +76,11 @@ def fetch_btc_overview() -> dict:
         df_4h = pd.DataFrame(ohlcv_4h, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
         del ohlcv_4h
 
+        ema20_s = ta.ema(df_4h['close'], length=20)
         ema50_s = ta.ema(df_4h['close'], length=50)
         ema200_s = ta.ema(df_4h['close'], length=200)
+        rsi_s = ta.rsi(df_4h['close'], length=14)
+        adx_df = ta.adx(df_4h['high'], df_4h['low'], df_4h['close'], length=14)
 
         ohlcv_1h = _exchange.fetch_ohlcv('BTC/USDT', timeframe='1h', limit=10)
         df_1h = pd.DataFrame(ohlcv_1h, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
@@ -77,15 +88,20 @@ def fetch_btc_overview() -> dict:
         del ohlcv_1h
 
         close_4h = float(df_4h['close'].iloc[-2])
+        ema20_4h = float(ema20_s.iloc[-2]) if ema20_s is not None else close_4h
         ema50_4h = float(ema50_s.iloc[-2])
         ema200_4h = float(ema200_s.iloc[-2])
+        rsi_4h = float(rsi_s.iloc[-2]) if rsi_s is not None else 50.0
+        adx_4h = float(adx_df['ADX_14'].iloc[-2]) if (adx_df is not None and 'ADX_14' in adx_df) else 20.0
         latest_close_1h = float(df_1h['close'].iloc[-2])
 
-        is_uptrend = (close_4h > ema50_4h) and (ema50_4h > ema200_4h)
-        is_downtrend = (close_4h < ema50_4h) and (ema50_4h < ema200_4h)
+        is_uptrend = (close_4h > ema20_4h) and (ema20_4h > ema50_4h) and (ema50_4h > ema200_4h)
+        is_downtrend = (close_4h < ema20_4h) and (ema20_4h < ema50_4h) and (ema50_4h < ema200_4h)
 
-        trend_desc = "UPTREND MẠNH (Giá > EMA50 > EMA200)" if is_uptrend else (
-            "DOWNTREND (Giá < EMA50 < EMA200)" if is_downtrend else "SIDEWAY / PHÂN KỲ"
+        trend_desc = "UPTREND MẠNH (Giá > EMA20 > EMA50 > EMA200)" if is_uptrend else (
+            "DOWNTREND RÕ NÉT (Giá < EMA20 < EMA50 < EMA200)" if is_downtrend else (
+                "HỒI PHỤC KỸ THUẬT (Giá > EMA20 nhưng < EMA200)" if close_4h > ema20_4h else "SIDEWAY / PHÂN KỲ"
+            )
         )
 
         candles_summary = "".join([
@@ -96,8 +112,11 @@ def fetch_btc_overview() -> dict:
         return {
             "btc_price": latest_close_1h,
             "trend_4h": trend_desc,
+            "ema20_4h": ema20_4h,
             "ema50_4h": ema50_4h,
             "ema200_4h": ema200_4h,
+            "rsi_4h": rsi_4h,
+            "adx_4h": adx_4h,
             "candles_summary": candles_summary
         }
     except Exception as e:
@@ -107,8 +126,11 @@ def fetch_btc_overview() -> dict:
         if df_4h is not None: del df_4h
         if df_1h is not None: del df_1h
         try:
+            del ema20_s
             del ema50_s
             del ema200_s
+            del rsi_s
+            del adx_df
         except Exception:
             pass
 
@@ -131,36 +153,52 @@ def check_market_health(force_refresh: bool = False) -> MarketHealthReport:
         return MarketHealthReport(
             market_regime="CHOPPY_CAUTION",
             can_open_trades=True,
+            can_open_short=True,
             min_confidence_score=7,
+            min_confidence_score_short=7,
             fng_summary=f"F&G: {fng_data['value']}/100 ({fng_data['classification']})",
             summary="Không lấy được dữ liệu nến BTC, sử dụng chế độ dự phòng."
         )
 
     prompt = f"""
-    Bạn là Giám đốc Quản lý Quỹ Crypto (Crypto Portfolio Risk Manager).
-    Trước khi hệ thống thuật toán mở bất kỳ vị thế Mua (Long) nào cho các Altcoin (ETH, SOL, BNB, XRP),
-    nhiệm vụ của bạn là đánh giá BỐI CẢNH VĨ MÔ TOÀN THỊ TRƯỜNG để đảm bảo không vào lệnh khi thị trường sắp sập.
+    Bạn là Giám đốc Quản lý Quỹ Crypto Định lượng (Crypto Portfolio Risk Manager).
+    Hệ thống bot giao dịch tự động của chúng ta hoạt động với 3 nhánh chiến lược chuyên biệt:
+    1. SNIPER_TREND: Bắt sóng tăng (Long Trend theo xu hướng).
+    2. SIDEWAY_RANGE: Bắt đáy biên dưới Bollinger Band khi thị trường đi ngang (Confirmed Bounce / Sweep Spring).
+    3. FUTURES_SHORT: Bán khống theo xu hướng giảm hoặc sóng hồi suy yếu (RSI Rollover / Bearish Engulfing / Trend Pullback).
 
-    === THÔNG SỐ VĨ MÔ HIỆN TẠI ===
+    Nhiệm vụ của bạn là đánh giá BỐI CẢNH VĨ MÔ TOÀN THỊ TRƯỜNG từ BTC để điều phối trạng thái an toàn.
+
+    === THÔNG SỐ VĨ MÔ BTC HIỆN TẠI ===
     • Giá BTC hiện tại: ${btc_data['btc_price']:.2f}
-    • Xu hướng BTC khung 4H: {btc_data['trend_4h']} (EMA50: ${btc_data['ema50_4h']:.2f}, EMA200: ${btc_data['ema200_4h']:.2f})
+    • Xu hướng BTC khung 4H: {btc_data['trend_4h']}
+    • Các đường EMA 4H: EMA20=${btc_data['ema20_4h']:.2f} | EMA50=${btc_data['ema50_4h']:.2f} | EMA200=${btc_data['ema200_4h']:.2f}
+    • Chỉ số động lượng BTC: RSI(4H)={btc_data['rsi_4h']:.1f} | ADX(4H)={btc_data['adx_4h']:.1f}
     • Diễn biến 4 nến 1H gần nhất của BTC:
 {btc_data['candles_summary']}
     • Chỉ số Crypto Fear & Greed Index: {fng_data['value']}/100 ({fng_data['classification']})
 
-    === QUY TẮC PHÂN LOẠI THỊ TRƯỜNG ===
-    1. 'BEARISH_DANGER' (can_open_trades = False, min_confidence_score = 10):
-       - BTC đang xuất hiện nến xả mạnh (râu trên dài, nhấn chìm giảm, nến đỏ đặc biên độ lớn).
-       - Hoặc BTC nằm dưới cả EMA50 và EMA200 trong xu hướng giảm mạnh.
-       - Tác động: Khóa toàn bộ lệnh mua Altcoin vì Altcoin sẽ sập mạnh hơn BTC!
+    === QUY TẮC PHÂN LOẠI THỊ TRƯỜNG & ĐIỀU PHỐI LỆNH ===
+    1. 'BEARISH_DANGER':
+       - Điều kiện: BTC đang xuất hiện nến xả mạnh (nến đỏ thân dài biên độ lớn, volume bán tháo đột biến, hoặc nằm dưới cả EMA20, EMA50, EMA200).
+       - Hành động điều phối:
+         • can_open_trades = False (KHÓA TOÀN BỘ LỆNH MUA LONG để tránh bắt dao rơi).
+         • can_open_short = True (BẬT ĐÈN XANH CHO BÁN KHỐNG FUTURES SHORT: Đây là thời điểm vàng để các chiến lược Short chuyên biệt như ETH RSI Rollover, BNB Bearish Engulfing kiếm lời).
+         • min_confidence_score = 10, min_confidence_score_short = 7.
 
-    2. 'CHOPPY_CAUTION' (can_open_trades = True, min_confidence_score = 9):
-       - BTC đang đi ngang, nến doji râu hai đầu, hoặc chỉ số F&G ở mức Quá Tham Lam (> 80) dễ có điều chỉnh giật râu.
-       - Tác động: Chỉ cho phép vào lệnh Altcoin nếu điểm chất lượng cực kỳ xuất sắc (>= 9/10).
+    2. 'CHOPPY_CAUTION':
+       - Điều kiện: BTC đang giằng co đi ngang (Sideway), nến doji râu hai đầu, biên độ hẹp, hoặc chỉ số F&G ở mức Quá Tham Lam (> 80) dễ rung lắc.
+       - Hành động điều phối:
+         • can_open_trades = True (RẤT THUẬN LỢI CHO CHIẾN LƯỢC SIDEWAY_RANGE BẮT ĐÁY BIÊN DƯỚI, nhưng thận trọng với Long Trend).
+         • can_open_short = True.
+         • min_confidence_score = 8, min_confidence_score_short = 7.
 
-    3. 'BULLISH_SAFE' (can_open_trades = True, min_confidence_score = 8):
-       - BTC giữ vững cấu trúc tăng (Uptrend 4H) hoặc tích lũy lành mạnh, không có dấu hiệu xả hàng.
-       - Tác động: Cho phép mở lệnh Altcoin khi điểm AI Sniper đạt chuẩn (>= 8/10).
+    3. 'BULLISH_SAFE':
+       - Điều kiện: BTC giữ vững cấu trúc tăng (Uptrend 4H) hoặc tích lũy lành mạnh trên EMA20/EMA50, không có dấu hiệu xả hàng.
+       - Hành động điều phối:
+         • can_open_trades = True (Mở cửa tự do cho Long Trend Sniper và Sideway Bounce).
+         • can_open_short = False (hoặc hạn chế Short khi thị trường đang Uptrend mạnh).
+         • min_confidence_score = 7, min_confidence_score_short = 8.
     """
 
     models_to_try = [

@@ -26,9 +26,11 @@ def release_system_memory():
         pass
 
 def send_telegram_alert(message: str):
-    clean_token = str(config.TELEGRAM_BOT_TOKEN).strip()
-    clean_chat_id = str(config.TELEGRAM_CHAT_ID).strip()
-    
+    clean_token = str(config.TELEGRAM_BOT_TOKEN).strip() if config.TELEGRAM_BOT_TOKEN else ""
+    clean_chat_id = str(config.TELEGRAM_CHAT_ID).strip() if config.TELEGRAM_CHAT_ID else ""
+    if not clean_token or not clean_chat_id:
+        return
+
     url = f"https://api.telegram.org/bot{clean_token}/sendMessage"
     payload = {
         "chat_id": clean_chat_id,
@@ -36,7 +38,10 @@ def send_telegram_alert(message: str):
         "parse_mode": "Markdown"
     }
     try:
-        _alert_session.post(url, json=payload, timeout=10)
+        res = _alert_session.post(url, json=payload, timeout=10)
+        if res.status_code != 200:
+            plain_text = message.replace("*", "").replace("`", "").replace("_", "")
+            _alert_session.post(url, json={"chat_id": clean_chat_id, "text": plain_text}, timeout=10)
     except Exception as e:
         print(f"❌ Lỗi gửi Telegram: {e}")
 
@@ -111,6 +116,15 @@ def run_bot_cycle():
 
             # Bước 4: Gemini AI Audit (độc lập cho sàn đó với mức giá thực của sàn đó)
             print(f"   ├─ Bước 4 (Gemini AI Audit - {strat_type} - {ex_name_upper}): Đang gửi thẩm định ({config.GEMINI_PRIMARY_MODEL})...")
+            
+            # Điều phối ngưỡng điểm thông minh theo chiến lược
+            if strat_type == "FUTURES_SHORT":
+                req_score = getattr(market_health, 'min_confidence_score_short', 7) if market_health else 7
+            elif strat_type == "SIDEWAY_RANGE" and market_health and market_health.market_regime == "CHOPPY_CAUTION":
+                req_score = 7  # Thị trường sideway rất thuận lợi cho chiến lược bắt đáy biên dưới
+            else:
+                req_score = market_health.min_confidence_score if market_health else 7
+
             ai_audit = audit_signal_with_gemini(
                 symbol=tech_signal['symbol'],
                 entry_price=tech_signal['entry_price'],
@@ -122,15 +136,16 @@ def run_bot_cycle():
                 take_profit=tech_signal.get('take_profit'),
                 atr=tech_signal.get('atr'),
                 strategy_type=strat_type,
+                strategy_desc=tech_signal.get('strategy_desc', ''),
                 exchange_name=ex_name
             )
 
             if ai_audit:
-                if ai_audit.decision == "APPROVE" and ai_audit.confidence_score >= min_required_score:
-                    print(f"   ├─ Bước 4 (Gemini AI Audit - {ex_name_upper}): [ĐẠT] Điểm {ai_audit.confidence_score}/10 (Yêu cầu >={min_required_score})")
+                if ai_audit.decision == "APPROVE" and ai_audit.confidence_score >= req_score:
+                    print(f"   ├─ Bước 4 (Gemini AI Audit - {ex_name_upper}): [ĐẠT] Điểm {ai_audit.confidence_score}/10 (Yêu cầu >={req_score})")
                     print(f"   │  └─ Lý do: {ai_audit.ai_reasoning}")
                 else:
-                    print(f"   └─ Bước 4 (Gemini AI Audit - {ex_name_upper}): [TỪ CHỐI] Quyết định: {ai_audit.decision}, Điểm {ai_audit.confidence_score}/10 (Yêu cầu >={min_required_score})")
+                    print(f"   └─ Bước 4 (Gemini AI Audit - {ex_name_upper}): [TỪ CHỐI] Quyết định: {ai_audit.decision}, Điểm {ai_audit.confidence_score}/10 (Yêu cầu >={req_score})")
                     print(f"      └─ Lý do: {ai_audit.ai_reasoning}")
                     continue
             else:
@@ -169,6 +184,7 @@ def run_bot_cycle():
                 sizing_desc = f"${pos_amt:,.2f} USDT (Rủi ro: ${risk_usd:,.2f} ~ {risk_pct:.1f}%)" if sizing_mode == "ATR_RISK" else f"${pos_amt:,.2f} USDT (Cố định)"
 
                 if strat_type == "SIDEWAY_RANGE":
+                    coin_note = tech_signal.get('strategy_desc', f"Bắt đáy Lower BB + RSI quá bán ({tech_signal.get('rsi', 0):.1f})")
                     print(f"   └─ Bước 5 (Thực thi Sideway Range - {ex_name_upper}): [THÀNH CÔNG] Mở MUA ${pos_amt:,.2f} tại ${trade['entry_price']:,.2f} | Rủi ro: ${risk_usd:,.2f} ({risk_pct:.1f}%) | TP: ${trade['take_profit']:,.2f} | SL: ${trade['stop_loss']:,.2f}")
                     msg = (
                         f"📦 *MỞ LỆNH MUA SIDEWAY RANGE - {ex_name_upper}* 📦\n\n"
@@ -176,19 +192,41 @@ def run_bot_cycle():
                         f"{macro_info}"
                         f"• *Cặp coin:* `{symbol}`\n"
                         f"• *Khối lượng vào:* `{sizing_desc}`\n"
-                        f"• *Chiến lược:* _Bắt đáy Lower BB + RSI quá bán ({tech_signal.get('rsi', 0):.1f})_\n"
+                        f"• *Chiến lược riêng:* _{coin_note}_\n"
                         f"• *Giá Mua (Entry):* `${trade['entry_price']:,.2f}`\n"
-                        f"• *Mục tiêu Chốt lời (+{trade.get('tp_pct', 0):.1f}%):* `${trade['take_profit']:,.2f}` (Trục giữa SMA20)\n"
+                        f"• *Mục tiêu Chốt lời (+{trade.get('tp_pct', 0):.1f}%):* `${trade['take_profit']:,.2f}`\n"
                         f"• *Cắt lỗ chặt (-{trade.get('sl_pct', 0):.1f}%):* `${trade['stop_loss']:,.2f}`\n\n"
                         f"🧠 *Gemini AI Audit:* Điểm `{ai_audit.confidence_score}/10` (Yêu cầu >={min_required_score})\n"
                         f"• *Lý do:* {ai_audit.ai_reasoning}\n\n"
-                        f"⚡ *Cơ chế:* Quản lý vốn ATR Risk, lướt sóng biên hộp ngắn hạn!"
+                        f"⚡ *Cơ chế:* Quản lý vốn ATR Risk, lướt sóng bật đáy ngắn hạn!"
+                    )
+                elif strat_type == "FUTURES_SHORT":
+                    tp1_val = trade.get('take_profit_1', trade['take_profit'])
+                    tp2_val = trade.get('take_profit_2', trade['take_profit'])
+                    tp1_s = int(trade.get('tp1_share', 0.35) * 100)
+                    tp2_s = int(trade.get('tp2_share', 0.65) * 100)
+                    coin_note = tech_signal.get('strategy_desc', 'Futures Short Downtrend')
+                    print(f"   └─ Bước 5 (Thực thi Futures Short - {ex_name_upper}): [THÀNH CÔNG] Mở BÁN KHỐNG ${pos_amt:,.2f} tại ${trade['entry_price']:,.2f} | Rủi ro: ${risk_usd:,.2f} ({risk_pct:.1f}%) | TP1: ${tp1_val:,.2f} | TP2: ${tp2_val:,.2f} | SL: ${trade['stop_loss']:,.2f}")
+                    msg = (
+                        f"📉 *MỞ LỆNH BÁN KHỐNG FUTURES SHORT - {ex_name_upper}* 📉\n\n"
+                        f"🏦 *Sàn giao dịch:* `{ex_name_upper}`\n"
+                        f"{macro_info}"
+                        f"• *Cặp coin:* `{symbol}`\n"
+                        f"• *Khối lượng vào:* `{sizing_desc}`\n"
+                        f"• *Chiến lược:* _{coin_note}_\n"
+                        f"• *Giá Bán (Entry):* `${trade['entry_price']:,.2f}`\n"
+                        f"• *Mục tiêu TP1 (+{trade.get('tp1_pct', 0):.1f}%):* `${tp1_val:,.2f}` (Chốt {tp1_s}% & kéo SL về Entry)\n"
+                        f"• *Mục tiêu TP2 (+{trade.get('tp2_pct', 0):.1f}%):* `${tp2_val:,.2f}` (Gồng {tp2_s}% sóng giảm theo EMA20)\n"
+                        f"• *Cắt lỗ SL (-{trade.get('sl_pct', 0):.1f}%):* `${trade['stop_loss']:,.2f}`\n\n"
+                        f"🧠 *Gemini AI Audit:* Điểm `{ai_audit.confidence_score}/10` (Yêu cầu >={min_required_score})\n"
+                        f"• *Lý do:* {ai_audit.ai_reasoning}\n\n"
+                        f"🛡️ *Cơ chế:* Futures Short bảo hiểm danh mục, chạm TP1 dời SL về Entry khóa 100% rủi ro!"
                     )
                 else:
                     tp1_val = trade.get('take_profit_1', trade['take_profit'])
                     tp2_val = trade.get('take_profit_2', trade['take_profit'])
-                    tp1_s = int(trade.get('tp1_share', 0.3) * 100)
-                    tp2_s = int(trade.get('tp2_share', 0.7) * 100)
+                    tp1_s = int(trade.get('tp1_share', 0.35) * 100)
+                    tp2_s = int(trade.get('tp2_share', 0.65) * 100)
                     coin_note = tech_signal.get('coin_strategy_desc', 'Sniper Custom')
                     print(f"   └─ Bước 5 (Thực thi Sniper Trend - {ex_name_upper}): [THÀNH CÔNG] Mở MUA ${pos_amt:,.2f} tại ${trade['entry_price']:,.2f} | Rủi ro: ${risk_usd:,.2f} ({risk_pct:.1f}%) | TP1: ${tp1_val:,.2f} | TP2: ${tp2_val:,.2f} | SL: ${trade['stop_loss']:,.2f}")
                     msg = (
@@ -217,28 +255,35 @@ def monitor_paper_trades():
     closed_events = check_and_update_paper_trades()
     for trade, result_title in closed_events:
         ex_name_upper = trade.get('exchange', 'binance').upper()
+        is_short = trade.get('strategy_type') == 'FUTURES_SHORT' or trade.get('side') in ('SHORT', 'SELL')
+        entry_label = "Giá Bán (Short Entry)" if is_short else "Giá Mua (Entry)"
+        pos_badge = "📉 VỊ THẾ BÁN KHỐNG (SHORT)" if is_short else "🎯 VỊ THẾ MUA (LONG)"
+
         # Nếu là sự kiện TP1 (lệnh vẫn đang mở tiếp tục gồng)
         if trade.get("status") == "OPEN":
+            tp1_share_pct = int(trade.get('tp1_share', 0.35) * 100)
             msg = (
-                f"🔔 *CẬP NHẬT VỊ THẾ - {ex_name_upper}* 🔔\n\n"
+                f"🔔 *CẬP NHẬT {pos_badge} - {ex_name_upper}* 🔔\n\n"
                 f"🏦 *Sàn giao dịch:* `{ex_name_upper}`\n"
                 f"• *Cặp coin:* `{trade['symbol']}`\n"
                 f"• *Sự kiện:* {result_title}\n"
-                f"• *Giá Mua:* `${trade['entry_price']:,.2f}` ➔ *Đã chốt {int(trade.get('tp1_share', 0.3)*100)}% tại:* `${trade.get('tp1_price', 0):,.2f}`\n"
+                f"• *{entry_label}:* `${trade['entry_price']:,.2f}` ➔ *Đã chốt {tp1_share_pct}% tại:* `${trade.get('tp1_price', 0):,.2f}`\n"
                 f"• *Mục tiêu tiếp theo (TP2):* `${trade.get('take_profit_2', 0):,.2f}`\n\n"
                 f"🛡️ *Stop Loss đã được dời về Entry: Rủi ro bằng 0%!*"
             )
         else:
             pnl_usd_val = trade.get('pnl_usd')
             usd_str = f" (${pnl_usd_val:+,.2f})" if pnl_usd_val is not None else ""
+            pnl_val = trade.get('pnl_pct', 0)
+            pnl_icon = "🟢" if pnl_val >= 0 else "🔴"
             msg = (
-                f"🔔 *KẾT QUẢ ĐÓNG VỊ THẾ - {ex_name_upper}* 🔔\n\n"
+                f"🔔 *KẾT QUẢ ĐÓNG {pos_badge} - {ex_name_upper}* 🔔\n\n"
                 f"🏦 *Sàn giao dịch:* `{ex_name_upper}`\n"
                 f"• *Cặp coin:* `{trade['symbol']}`\n"
                 f"• *Kết quả:* {result_title}\n"
-                f"• *Giá Mua (Entry):* `${trade['entry_price']:,.2f}`\n"
+                f"• *{entry_label}:* `${trade['entry_price']:,.2f}`\n"
                 f"• *Giá Khớp Đóng:* `${trade.get('close_price', 0):,.2f}`\n"
-                f"• *Tổng PnL:* `{trade.get('pnl_pct', 0):+.2f}%`{usd_str}\n"
+                f"• *Tổng PnL:* {pnl_icon} `{pnl_val:+.2f}%`{usd_str}\n"
                 f"• *Điểm AI ban đầu:* `{trade.get('ai_score', 0)}/10`\n\n"
                 f"📊 *Dữ liệu đã được lưu vào nhật ký Paper Trading ({ex_name_upper}).*"
             )

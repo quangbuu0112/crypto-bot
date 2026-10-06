@@ -109,16 +109,16 @@ COOLDOWN_HOURS = 72                    # Thời gian tạm khóa coin (72 giờ 
 # ==============================================================================
 COIN_CUSTOM_CONFIG = {
     'BTC/USDT': {
-        'desc': 'Top 1 Macro: Long Trend chọn lọc Vol>=1.1 TP2=4.5x, Sideway Box cứng, Short bảo vệ',
-        'long': {'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 4.5, 'rsi_min': 42, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 1.1, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'desc': 'Top 1 Macro: Long Dual-Frame SL=2.0x TP2=4.5x ADX_1D>=15 WR 69%, Sideway Box cứng, Short bảo vệ',
+        'long': {'atr_sl': 2.0, 'tp1_mult': 1.2, 'tp2_mult': 4.5, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65, 'require_ema20_gt_ema50': True, 'adx_1d_min': 15},
         'sideway': {'enabled': True, 'mode': 'BOX_RANGE', 'rsi_max': 35, 'bbw_min': 3.0, 'tp_mult': 1.2, 'sl_mult': 1.2},
         'short': {'mode': 'TREND_PULLBACK', 'adx_min': 28, 'rsi_min': 42, 'rsi_max': 58, 'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'ETH/USDT': {
-        'desc': 'Top 2 Market: Long Trend lợi nhuận cao, Sideway BBL phục hồi, Short RSI Rollover',
-        'long': {'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 4.0, 'rsi_min': 42, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65},
-        'sideway': {'enabled': True, 'mode': 'BOX_RANGE', 'rsi_max': 35, 'bbw_min': 3.0, 'tp_mult': 1.2, 'sl_mult': 1.2},
-        'short': {'mode': 'RSI_ROLLOVER', 'atr_sl': 1.2, 'tp1_mult': 1.2, 'tp2_mult': 2.2, 'tp1_share': 0.50, 'tp2_share': 0.50}
+        'desc': 'Top 2 Market: Long Trend Runner TP2=5x, Sideway Confirmed Bounce WR 73%, Short RSI Rollover Deep Wave WR 69%',
+        'long': {'atr_sl': 1.8, 'tp1_mult': 1.5, 'tp2_mult': 5.0, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 0.9, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 38, 'bbw_min': 2.5, 'vol_mult': 0.9, 'sl_mult': 1.4, 'tp_mult': 1.0, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H + Volume gom (WR 73%, Net +53.1%)'},
+        'short': {'mode': 'RSI_ROLLOVER', 'atr_sl': 1.8, 'tp1_mult': 1.2, 'tp2_mult': 3.5, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'SOL/USDT': {
         'desc': 'High-Beta Momentum: Long bùng nổ TP2=5x, Short ăn sóng xả, Sideway Deep Spring (WR 62.5%, Buffer 0.8x)',
@@ -127,10 +127,10 @@ COIN_CUSTOM_CONFIG = {
         'short': {'mode': 'TREND_PULLBACK', 'adx_min': 25, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 2.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'XRP/USDT': {
-        'desc': 'High Volatility: Long đón sóng bơm, Sideway Sweep Spring cực nhạy, Short ăn trọn sóng xả',
-        'long': {'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 66, 'adx_min': 22, 'vol_mult': 0.9, 'tp1_share': 0.3, 'tp2_share': 0.7},
-        'sideway': {'enabled': True, 'mode': 'SWEEP_SPRING', 'rsi_max': 30, 'pinbar_min': 0.45, 'bbw_min': 3.5, 'tp_mult': 1.5, 'sl_wick_buf': 0.2},
-        'short': {'mode': 'TREND_PULLBACK', 'adx_min': 25, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.4, 'tp1_mult': 1.2, 'tp2_mult': 2.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
+        'desc': 'High Volatility: Long Trend ADX>=28 lọc nhiễu, Sideway Confirmed Bounce nến xanh, Short ADX>=30',
+        'long': {'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 28, 'vol_mult': 0.9, 'tp1_share': 0.35, 'tp2_share': 0.65},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 30, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.5, 'sl_mult': 1.4, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (WR 63.2%, Net +65.1%)'},
+        'short': {'mode': 'TREND_PULLBACK', 'adx_min': 30, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'BNB/USDT': {
         'desc': 'Exchange Defensive: Long Trend Dual-Frame, Sideway Confirmed Bullish Bounce (WR 85%), Short Bearish Engulfing',

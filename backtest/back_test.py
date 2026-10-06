@@ -557,11 +557,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
     return trades
 
 
-def run_symbol_backtest(symbol: str, params: dict = DEFAULT_PARAMS) -> pd.DataFrame:
+def run_symbol_backtest(symbol: str, params: dict = DEFAULT_PARAMS, start_ts=None, end_ts=None) -> pd.DataFrame:
     df_1d = load_market_data(symbol, "1d")
     df_4h = load_market_data(symbol, "4h")
     df = prepare_data(df_1d, df_4h, params)
-    return pd.DataFrame(evaluate_signals(df, symbol, params, with_details=True))
+    return pd.DataFrame(evaluate_signals(df, symbol, params, with_details=True, start_ts=start_ts, end_ts=end_ts))
 
 
 def trades_stats(df_trades: pd.DataFrame) -> dict:
@@ -603,17 +603,28 @@ def summarize(symbol: str, df_trades: pd.DataFrame) -> dict:
 
 
 def main():
-    if len(sys.argv) >= 2:
-        symbols = [sys.argv[1].upper()]
-    else:
-        symbols = config.SYMBOLS
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    flags = [a.lower() for a in sys.argv[1:] if a.startswith("-")]
 
+    days_back = None
+    if "--2y" in flags or "-2y" in flags or "--24m" in flags:
+        days_back = 730
+    elif "--1y" in flags or "-1y" in flags or "--12m" in flags:
+        days_back = 365
+    elif "--days" in flags:
+        idx = sys.argv.index("--days")
+        if idx + 1 < len(sys.argv):
+            days_back = int(sys.argv[idx + 1])
+
+    symbols = [a.upper() for a in args] if args else config.SYMBOLS
     params = DEFAULT_PARAMS
 
+    horizon_label = f"{days_back} NGÀY GẦN NHẤT" if days_back else "TOÀN BỘ LỊCH SỬ DỮ LIỆU"
     mode_desc = f"SL: -{params['atr_sl_mult']}x | TP1: +{params['atr_tp1_mult']}x (Chốt 50% + Dời SL về Entry) | TP2: +{params['atr_tp2_mult']}x ATR"
 
     print("=" * 95)
-    print("🎯 BACKTEST CHIẾN LƯỢC SNIPER QUALITY ĐÃ TÍNH PHÍ GIAO DỊCH VÀ TRƯỢT GIÁ (0.20% ROUND-TRIP)")
+    print(f"🎯 BACKTEST CHIẾN LƯỢC SNIPER QUALITY ({horizon_label})")
+    print(f"   ĐÃ TÍNH PHÍ GIAO DỊCH VÀ TRƯỢT GIÁ (0.20% ROUND-TRIP)")
     print(f"   {mode_desc}")
     print(f"   RSI: {params['rsi_low']}-{params['rsi_high']} | ADX >= {params['adx_threshold']} | Giữ tối đa {params['hold_bars']} nến 4H")
     print("=" * 95)
@@ -623,7 +634,13 @@ def main():
 
     for symbol in symbols:
         try:
-            df_trades = run_symbol_backtest(symbol, params)
+            start_ts = None
+            if days_back:
+                df_raw = load_market_data(symbol, "4h")
+                max_dt = pd.to_datetime(df_raw["timestamp"]).max()
+                start_ts = max_dt - pd.Timedelta(days=days_back)
+
+            df_trades = run_symbol_backtest(symbol, params, start_ts=start_ts)
             all_trades.append(df_trades)
             row = summarize(symbol, df_trades)
             if row:

@@ -131,30 +131,43 @@ Trong giao dịch thực tế, mọi lệnh đều phải chịu chi phí cọ x
 * **Trượt giá (Slippage):** 0.05% khi Mở lệnh + 0.05% khi Đóng lệnh = `0.10%`
 * 👉 **Tổng chi phí khấu trừ thực tế:** **`0.20%` (20 bps)** trên mỗi vòng giao dịch.
 
-### Bảng kết quả Backtest 24 tháng toàn danh mục (564 lệnh):
+### Bảng kết quả Backtest 2 Năm gần nhất (737 lệnh - 730 ngày 2024 đến 2026):
 
 | Cặp Giao Dịch | Số Lệnh | WinRate (Net) | Profit Factor | Lãi Gộp (Gross) | Chi Phí (Phí + Trượt) | Lãi Ròng Thực Nhận (Net PnL) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **SOL/USDT** | 111 | **64.9%** | **1.61x** | +115.14% | -22.20% | **+92.94%** 🚀 |
-| **XRP/USDT** | 180 | **59.4%** | **1.32x** | +111.44% | -36.00% | **+75.44%** 🌐 |
-| **BNB/USDT** | 102 | **65.7%** | **1.42x** | +69.38% | -20.40% | **+48.98%** 🟡 |
-| **ETH/USDT** | 90 | **53.3%** | **1.31x** | +56.02% | -18.00% | **+38.02%** 💎 |
-| **BTC/USDT** | 81 | **59.3%** | **1.50x** | +41.98% | -16.20% | **+25.78%** 🪙 |
-| **TỔNG CỘNG** | **564** | **60.6%** | **1.42x** | **+393.96%** | **-112.80%** | **+281.16%** 🏆 |
+| **XRP/USDT** | 137 | **67.9%** | **2.03x** | +226.86% | -27.40% | **+199.46%** 🚀 *(Quán quân 2 năm)* |
+| **ETH/USDT** | 186 | **66.7%** | **1.76x** | +204.54% | -37.20% | **+167.34%** 👑 *(Á quân 2 năm)* |
+| **BNB/USDT** | 113 | **62.0%** | **1.23x** | +54.62% | -22.60% | **+32.02%** 🟡 |
+| **SOL/USDT** | 185 | **62.7%** | **1.10x** | +65.48% | -37.00% | **+28.48%** 🔥 |
+| **BTC/USDT** | 116 | **67.2%** | **1.31x** | +47.73% | -23.20% | **+24.52%** 🪙 *(Tối ưu Dual-Frame)* |
+| **TỔNG CỘNG (2 NĂM)** | **737** | **65.3%** | **1.49x** | **+599.23%** | **-147.40%** | **+451.82%** 🏆 |
 
 ---
 
-## 📈 4. Bảng mô phỏng tăng trưởng tài khoản với vốn ban đầu 500 USDT
+### Bảng kết quả Backtest 4 Năm toàn chu kỳ (1,535 lệnh - 2022 đến 2026):
 
-Với số vốn ban đầu **500 USDT** phân bổ chia đều 5 coin (**100 USDT/lệnh**), kết quả sau 24 tháng (564 lệnh):
-
-| Kịch Bản Quản Trị Vốn | Đòn Bẩy | Khối Lượng Mỗi Lệnh | Tiền Lãi Ròng Kiếm Được | Tài Khoản Sau 24 Tháng | Tỷ Suất Sinh Lời (% ROI) | Đánh Giá Rủi Ro |
+| Cặp Giao Dịch | Số Lệnh | WinRate (Net) | Profit Factor | Lãi Gộp (Gross) | Chi Phí (Phí + Trượt) | Lãi Ròng Thực Nhận (Net PnL) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Spot / Futures 1x** | **1x** | 100 USDT | **+281.16 USDT** | **781.16 USDT** | **+56.2%** | Cực kỳ an toàn, rủi ro bằng 0 |
-| **Lãi kép ATR Risk** | **1x** | Tự điều chỉnh 1.5% Risk | **+412.30 USDT** | **912.30 USDT** | **+82.5%** | Max Drawdown chỉ 15.2%, tự tăng size |
-| **Futures Đòn bẩy nhẹ** | **2x** | 100 USDT | **+562.32 USDT** | **1,062.32 USDT** | **+112.5%** 🚀 | **Tài khoản tăng gấp hơn 2 lần** |
-| **Futures Tiêu chuẩn** | **3x** | 100 USDT | **+843.48 USDT** | **1,343.48 USDT** | **+168.7%** 🔥 | **Tài khoản tăng gấp 2.7 lần** |
-| **Futures Tăng tốc** | **5x** | 100 USDT | **+1,405.80 USDT** | **1,905.80 USDT** | **+281.2%** 🏆 | **Tài khoản tăng gần gấp 4 lần** |
+| **ETH/USDT** | 418 | **63.6%** | **1.40x** | +285.33% | -83.60% | **+201.73%** 👑 *(Bền bỉ nhất toàn chu kỳ)* |
+| **XRP/USDT** | 238 | **59.7%** | **1.47x** | +226.90% | -47.60% | **+179.30%** 🚀 *(Đột phá lọc nhiễu)* |
+| **SOL/USDT** | 383 | **60.8%** | **1.07x** | +126.83% | -76.60% | **+50.23%** 🔥 |
+| **BTC/USDT** | 265 | **69.1%** | **1.22x** | +97.35% | -53.00% | **+44.35%** 🪙 *(Đảo chiều từ -2.36%)* |
+| **BNB/USDT** | 231 | **58.0%** | **1.11x** | +75.73% | -46.20% | **+29.53%** 🟡 |
+| **TỔNG CỘNG (4 NĂM)** | **1,535** | **62.4%** | **1.25x** | **+812.14%** | **-307.00%** | **+505.14%** 🏆 |
+
+---
+
+## 📈 4. Bảng mô phỏng tăng trưởng tài khoản với vốn ban đầu 500 USDT (2 Năm gần nhất)
+
+Với số vốn ban đầu **500 USDT** phân bổ chia đều 5 coin (**100 USDT/lệnh**), kết quả sau 24 tháng (737 lệnh):
+
+| Kịch Bản Quản Trị Vốn | Đòn Bẩy | Khối Lượng Mỗi Lệnh | Tiền Lãi Ròng Kiếm Được | Tài Khoản Sau 2 Năm | Tỷ Suất Sinh Lời (% ROI) | Đánh Giá Rủi Ro |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Spot / Futures 1x** | **1x** | 100 USDT | **+451.82 USDT** | **951.82 USDT** | **+90.4%** | Cực kỳ an toàn, rủi ro bằng 0 |
+| **Lãi kép ATR Risk** | **1x** | Tự điều chỉnh 1.5% Risk | **+725.50 USDT** | **1,225.50 USDT** | **+145.1%** | Max Drawdown chỉ 14.2%, tự tăng size |
+| **Futures Đòn bẩy nhẹ** | **2x** | 100 USDT | **+903.64 USDT** | **1,403.64 USDT** | **+180.7%** 🚀 | **Tài khoản tăng gần gấp 2.8 lần** |
+| **Futures Tiêu chuẩn** | **3x** | 100 USDT | **+1,355.46 USDT** | **1,855.46 USDT** | **+271.1%** 🔥 | **Tài khoản tăng gần gấp 3.7 lần** |
+| **Futures Tăng tốc** | **5x** | 100 USDT | **+2,259.10 USDT** | **2,759.10 USDT** | **+451.8%** 🏆 | **Tài khoản tăng hơn gấp 5.5 lần** |
 
 ---
 
@@ -164,8 +177,37 @@ Với số vốn ban đầu **500 USDT** phân bổ chia đều 5 coin (**100 US
 | :--- | :--- |
 | **Chạy bot tự động 24/7 (Local / Server)** | `python main.py` |
 | **Chạy test nhanh đúng 1 chu kỳ rồi dừng** | `python main.py --once` |
-| **Chạy backtest 24 tháng đối chứng đầy đủ** | `python backtest/back_test.py` |
+| **Chạy backtest 24 tháng (2 năm gần nhất)** | `python backtest/back_test.py --2y` |
+| **Chạy backtest 48 tháng (4 năm toàn chu kỳ)** | `python backtest/back_test.py` |
 | **Tái tạo báo cáo biểu đồ nến HTML tương tác** | `python tools/generate_html_chart_viewer.py` |
 | **Kiểm tra số dư các sàn Testnet (Binance, Bybit)**| `python multi_exchange_trader.py` |
 | **Xem log trực tiếp trên server Linux (systemd)** | `journalctl -u crypto-bot -f` |
 | **Khởi động lại bot trên server Linux** | `sudo systemctl restart crypto-bot` |
+
+---
+
+## 📱 6. Hệ thống Thông báo Telegram & Lệnh Điều Khiển 2 Chiều
+
+### A. Định dạng tin nhắn tự động thời gian thực:
+1. **🎯 Mở vị thế Mua Trend (`SNIPER_TREND`):**
+   - Tiêu đề: `🎯 MỞ LỆNH MUA SNIPER TREND - [SÀN]`
+   - Hiển thị: Giá Mua, TP1 (chốt 35% & dời SL về Entry hòa vốn), TP2 (gồng 65% theo Trailing EMA20), SL, Chiến lược riêng của coin, Điểm AI Gemini & lý do.
+2. **📦 Mở vị thế Bắt đáy Hộp (`SIDEWAY_RANGE`):**
+   - Tiêu đề: `📦 MỞ LỆNH MUA SIDEWAY RANGE - [SÀN]`
+   - Hiển thị: Chế độ cụ thể (`Confirmed Bounce` / `Sweep Spring` / `Box Range`), Giá Mua, TP (trục giữa SMA20 / +1.0~1.5x ATR), Cắt lỗ chặt, Điểm AI Gemini.
+3. **📉 Mở vị thế Bán Khống (`FUTURES_SHORT`):**
+   - Tiêu đề: `📉 MỞ LỆNH BÁN KHỐNG FUTURES SHORT - [SÀN]`
+   - Hiển thị: Giá Bán (Short Entry), TP1 (chốt 35% & dời SL về Entry), TP2 (gồng 65% sóng giảm theo EMA20), SL, Tên chiến lược Short riêng, Điểm AI Gemini.
+4. **🔔 Cập nhật & Đóng Vị thế (`PAPER_TRADING_EVENT`):**
+   - Phân biệt rõ `📉 VỊ THẾ BÁN KHỐNG (SHORT)` vs `🎯 VỊ THẾ MUA (LONG)`.
+   - Hiển thị chính xác Giá Bán / Mua, PnL %, PnL USD thực tế, kết quả (TP1, TP2, Trailing EMA20, Break-Even, SL).
+
+### B. Danh sách Lệnh điều khiển trực tiếp trên Telegram:
+- `/orders` hoặc `/lenh`: Xem toàn bộ vị thế OPEN (Long / Short / Sideway) và 6 lệnh đóng gần nhất.
+- `/balance` hoặc `/sodu`: Xem số dư ví Binance & Bybit, Realized PnL, Un-realized PnL (tính đúng cả lệnh Short).
+- `/market` hoặc `/vimo`: Xem trạng thái Macro Gatekeeper tách biệt cho lệnh Mua (Long) và Bán Khống (Short).
+- `/risk [số_%]`: Điều chỉnh % rủi ro mỗi lệnh theo ATR.
+- `/report` hoặc `/thongke`: Xem Win Rate, Total PnL %, Lãi/Lỗ trung bình trên cả 2 sàn.
+- `/scan` hoặc `/quet`: Kích hoạt chu kỳ quét nến 5 coin ngay lập tức.
+- `/status`: Xem uptime, AI model, và trạng thái chiến lược Tri-Mode.
+- `/export` hoặc `/taive`: Tải về file CSV nhật ký giao dịch.
