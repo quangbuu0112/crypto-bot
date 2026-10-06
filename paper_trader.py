@@ -41,6 +41,32 @@ def save_trades(trades):
     with open(TRADES_FILE, 'w', encoding='utf-8') as f:
         json.dump(trades, f, ensure_ascii=False, indent=2)
 
+def reset_paper_trades() -> int:
+    """
+    Xóa sạch lịch sử giao dịch và reset số dư về ban đầu ($500/sàn).
+    Tự động sao lưu dữ liệu cũ ra paper_trades_backup.json trước khi reset.
+    Trả về số lượng lệnh đã reset.
+    """
+    trades = load_trades()
+    backup_file = "paper_trades_backup.json"
+    if os.path.exists(TRADES_FILE):
+        try:
+            with open(backup_file, 'w', encoding='utf-8') as f:
+                json.dump(trades, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"⚠️ [Backup Error]: {e}")
+    save_trades([])
+
+    # Xóa file live csv nếu có
+    live_csv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports", "live_paper_trades.csv")
+    if os.path.exists(live_csv):
+        try:
+            os.remove(live_csv)
+        except Exception:
+            pass
+
+    return len(trades)
+
 def get_current_paper_balance(exchange_name: str = None):
     """
     Tính số dư khả dụng thực tế của tài khoản Paper Trading:

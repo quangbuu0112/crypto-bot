@@ -211,3 +211,4 @@ Với số vốn ban đầu **500 USDT** phân bổ chia đều 5 coin (**100 US
 - `/scan` hoặc `/quet`: Kích hoạt chu kỳ quét nến 5 coin ngay lập tức.
 - `/status`: Xem uptime, AI model, và trạng thái chiến lược Tri-Mode.
 - `/export` hoặc `/taive`: Tải về file CSV nhật ký giao dịch.
+- `/reset_paper` hoặc `/reset`: Xóa sạch lịch sử giao dịch & reset số dư về $500/sàn (tự động sao lưu backup).

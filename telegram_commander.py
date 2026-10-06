@@ -90,6 +90,8 @@ def get_help_message() -> str:
         "└─ Kích hoạt quét 5 đồng coin ngay lập tức\n\n"
         "ℹ️ `/status`\n"
         "└─ Xem trạng thái hệ thống, model AI, cấu hình Quản trị Vốn\n\n"
+        "🗑️ `/reset_paper` hoặc `/reset`\n"
+        "└─ Xóa sạch lịch sử giao dịch & reset số dư về $500/sàn (có sao lưu backup)\n\n"
         "💡 *Mẹo:* Bạn chỉ cần gõ tên lệnh (VD: `export`, `balance`, `orders`, `report`) mà không cần dấu `/` cũng được!"
     )
 
@@ -631,6 +633,45 @@ def handle_export_command(chat_id: str):
     else:
         reply_telegram(chat_id, "❌ Chưa có dữ liệu giao dịch hoặc file báo cáo để xuất.")
 
+def handle_reset_paper_command(chat_id: str, tokens: list):
+    """
+    Xử lý lệnh xóa/reset dữ liệu Paper Trading với cơ chế xác nhận an toàn
+    """
+    from paper_trader import reset_paper_trades, load_trades, get_current_paper_balance
+
+    if len(tokens) < 2 or tokens[1].lower() not in ['confirm', 'yes', 'xacnhan', 'ok']:
+        trades = load_trades()
+        open_cnt = len([t for t in trades if t.get("status") == "OPEN"])
+        closed_cnt = len([t for t in trades if t.get("status") != "OPEN"])
+        msg = (
+            "⚠️ *XÁC NHẬN RESET DỮ LIỆU PAPER TRADING* ⚠️\n\n"
+            f"Hiện hệ thống đang có: *{open_cnt} vị thế OPEN* và *{closed_cnt} lệnh đã đóng*.\n\n"
+            "🚨 *Hành động này sẽ:*\n"
+            "• Xóa sạch toàn bộ lịch sử lệnh giao dịch.\n"
+            "• Tự động sao lưu bản cũ vào file `paper_trades_backup.json`.\n"
+            "• Reset số dư ví khả dụng về lại `$500.00 USDT / sàn` (Tổng `$1,000 USDT`).\n"
+            "• Đặt lại toàn bộ tỷ lệ thắng (Win Rate) và PnL về 0.\n\n"
+            "👉 Để xác nhận thực hiện, vui lòng gõ:\n"
+            "`/reset_paper confirm` (hoặc `/reset confirm`)"
+        )
+        reply_telegram(chat_id, msg)
+        return
+
+    # Tiến hành reset
+    old_count = reset_paper_trades()
+    bal = get_current_paper_balance()
+    msg = (
+        "✅ *ĐÃ RESET DỮ LIỆU PAPER TRADING THÀNH CÔNG!* ✅\n\n"
+        f"• *Số lệnh đã dọn sạch:* `{old_count} lệnh`\n"
+        "• *Bản sao lưu dự phòng:* `paper_trades_backup.json`\n"
+        f"• *Số dư sàn Binance:* `${bal.get('binance', 500.0):,.2f} USDT`\n"
+        f"• *Số dư sàn Bybit:* `${bal.get('bybit', 500.0):,.2f} USDT`\n"
+        f"• *Tổng tài sản:* `${bal.get('total', 1000.0):,.2f} USDT`\n"
+        "• *Vị thế OPEN:* `0 vị thế`\n\n"
+        "🎯 *Hệ thống đã sẵn sàng cho chu kỳ giao dịch mới với tài khoản sạch!*"
+    )
+    reply_telegram(chat_id, msg)
+
 def process_message(chat_id: str, text: str, scan_callback=None):
     if not text:
         return
@@ -659,6 +700,9 @@ def process_message(chat_id: str, text: str, scan_callback=None):
 
     elif cmd in ['/export', '/taive', '/download', '/csv', 'export', 'taive', 'download', 'csv']:
         handle_export_command(chat_id)
+
+    elif cmd in ['/reset_paper', '/reset', '/xoadulieu', 'reset_paper', 'reset', 'xoadulieu']:
+        handle_reset_paper_command(chat_id, tokens)
 
     elif cmd in ['/market', '/vimo', 'market', 'vimo', 'btc']:
         handle_market_command(chat_id)
