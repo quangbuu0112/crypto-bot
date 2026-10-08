@@ -4,7 +4,7 @@
 > **Tần suất quét:** Mỗi 15 phút một lần (`SLEEP_INTERVAL_SECONDS = 900`)  
 > **Cặp coin theo dõi:** `BTC/USDT`, `ETH/USDT`, `SOL/USDT`, `BNB/USDT`, `XRP/USDT`  
 > **Sàn giao dịch hỗ trợ:** Binance & Bybit (Spot & Futures Testnet / Live)  
-> **Hiệu quả 24 tháng thực tế:** 564 lệnh | WinRate **60.6%** | Profit Factor **1.42x** | Lãi ròng **+281.16%** (Đã trừ sạch 0.20% phí Taker & trượt giá)
+> **Hiệu quả 24 tháng thực tế:** 627 lệnh | WinRate **63.8%** | Profit Factor **1.37x** | Lãi ròng **+300.88%** (Đã trừ sạch 0.20% phí Taker & trượt giá)
 
 ---
 
@@ -27,26 +27,26 @@ flowchart TD
     Shield1 -- "Có (Bearish Shock)" --> TriggerShortGate[Chỉ cho phép quét chiều SHORT<br>Khóa toàn bộ chiều MUA Long/Sideway]
     Shield1 -- "Không (Ổn định)" --> Shield2{Giáp 2: Nến đỏ xả > 2.2x Volume?}
     Shield2 -- "Có (Panic Dump)" --> SkipShield[Chặn bắt dao rơi - Bỏ qua nến]
-    Shield2 -- "Không" --> Shield3{Giáp 3: Dính 2 SL liên tiếp trong 72h?}
-    Shield3 -- "Có (Cooldown)" --> LockCoin[Khóa coin 3 ngày để tránh thua lỗ dây chuyền]
+    Shield2 -- "Không" --> Shield3{Giáp 3: Cooldown 2 tầng sau SL?}
+    Shield3 -- "1 SL (4h) / 2 SLs (72h)" --> LockCoin[Khóa coin tạm thời để tránh thua lỗ dây chuyền]
     Shield3 -- "Không (An toàn)" --> Stage3[GIAI ĐOẠN 3: Bộ 3 Nhánh Định Tuyến Riêng Từng Coin]
     TriggerShortGate --> Stage3
 
-    %% GIAI ĐOẠN 3: 3 NHÁNH
+    %% GIAI ĐOẠN 3: 3 NHÁNH (ƯU TIÊN SHORT TRƯỚC SIDEWAY)
     Stage3 --> BranchSelect{Kiểm tra Trạng thái Thị trường}
     
     %% NHÁNH 1: LONG TREND
     BranchSelect -- "4H Uptrend & 1D Bền vững" --> BranchLong[NHÁNH 1: SNIPER LONG TREND<br>• 1D: Close > EMA50 > EMA200<br>• 4H: Pullback EMA20, RSI 40-65, ADX >= 20<br>• TP1: +1.2x - 1.5x ATR, Runner Trailing EMA20]
     
-    %% NHÁNH 2: SIDEWAY
-    BranchSelect -- "Đi ngang / Bắt đáy dải dưới" --> BranchSideway[NHÁNH 2: SIDEWAY MEAN-REVERSION<br>• BNB: CONFIRMED_BOUNCE (Nến xanh + Vol, WR 85%)<br>• SOL/XRP: SWEEP_SPRING (Quét râu đáy BBL, Pinbar >= 45%)<br>• BTC/ETH: BOX_RANGE (Chạm BBL, RSI < 35)]
-    
-    %% NHÁNH 3: SHORT
-    BranchSelect -- "Downtrend 4H & BTC Bearish" --> BranchShort[NHÁNH 3: FUTURES SHORT DOWNTREND<br>• BNB: BEARISH_ENGULFING (EMA50 < EMA200 + Nhấn chìm giảm)<br>• ETH: RSI_ROLLOVER (Close < EMA200 + Sóng hồi suy yếu)<br>• SOL/XRP/BTC: TREND_PULLBACK (Close < EMA50 < EMA200)]
+    %% NHÁNH 2: SHORT (ƯU TIÊN TRƯỚC SIDEWAY)
+    BranchSelect -- "Downtrend 4H & BTC Bearish" --> BranchShort[NHÁNH 2: FUTURES SHORT DOWNTREND<br>• BNB: BEARISH_ENGULFING (EMA50 < EMA200 + Nhấn chìm giảm)<br>• ETH: RSI_ROLLOVER (Close < EMA200 + Sóng hồi suy yếu)<br>• SOL/XRP/BTC: TREND_PULLBACK (Close < EMA50 < EMA200)]
+
+    %% NHÁNH 3: SIDEWAY
+    BranchSelect -- "Đi ngang (Không Downtrend & ADX < 28)" --> BranchSideway[NHÁNH 3: SIDEWAY MEAN-REVERSION<br>• BNB/ETH/XRP: CONFIRMED_BOUNCE (Nến xanh + Vol, R:R >= 1.0)<br>• SOL/XRP: SWEEP_SPRING (Quét râu đáy BBL, Pinbar >= 45%)<br>• BTC: BOX_RANGE (Chạm BBL, RSI < 35)]
     
     BranchLong --> Stage4[GIAI ĐOẠN 4: Thẩm định vi mô Gemini AI & Khớp lệnh]
-    BranchSideway --> Stage4
     BranchShort --> Stage4
+    BranchSideway --> Stage4
     
     %% GIAI ĐOẠN 4
     Stage4 --> GeminiCoin[Tính Position Size theo ATR Risk 1.5%<br>Gửi nến 4H/1H cho Gemini 3.6 Flash thẩm định Fakeout]
@@ -86,25 +86,25 @@ Trước khi quét tín hiệu của từng coin, hệ thống bắt buộc ki�
 2. **Lớp giáp 2: Bộ lọc nến xả đột biến (Panic Volume Dump Filter)**
    * Nếu nến xuất hiện lực bán tháo với $\text{Volume} > 2.2 \times \text{Vol\_MA20}$ $\rightarrow$ Thị trường đang xả hàng loạt.
    * **Hành động:** Chặn đứng việc "bắt dao rơi", từ chối mọi lệnh bắt đáy Sideway cho đến khi áp lực bán cạn kiệt.
-3. **Lớp giáp 3: Cơ chế đóng băng sau chuỗi thua (Consecutive Loss Cooldown)**
-   * Nếu một đồng coin bị dính **2 lệnh cắt lỗ (SL) liên tiếp trong vòng 72 giờ**.
-   * **Hành động:** Tự động đưa coin đó vào danh sách **Đóng băng (Cooldown) trong 3 ngày (72h)** để tránh bị thị trường xấu bào mòn tài khoản dây chuyền.
+3. **Lớp giáp 3: Cơ chế đóng băng 2 tầng sau cắt lỗ (2-Tier Cooldown Shield)**
+   * **Tầng 1 (1 SL):** Khi dính 1 lệnh SL, bot lập tức tạm dừng mở lệnh đồng coin đó trong **4 giờ** (`SINGLE_SL_COOLDOWN_HOURS = 4`) để tránh mở lệnh mới ngay giữa tâm bão xả.
+   * **Tầng 2 (2 SLs liên tiếp):** Nếu dính **2 lệnh cắt lỗ liên tiếp trong vòng 72 giờ**, bot kích hoạt **Đóng băng toàn diện trong 3 ngày (72h)** để tránh bị thị trường xấu bào mòn tài khoản dây chuyền.
 
 ---
 
 ### 🎯 Giai đoạn 3: Kiến trúc 3 Nhánh Chiến Lược Riêng Từng Coin (Triple-Engine)
 
-Hệ thống định tuyến thông minh theo đặc thù biến động (volatility profile) của từng đồng coin:
+Hệ thống định tuyến thông minh theo thứ tự ưu tiên phòng thủ: **SNIPER LONG TREND** $\rightarrow$ **FUTURES SHORT** $\rightarrow$ **SIDEWAY RANGE** (chỉ mở khi không downtrend và ADX < 28):
 
 | Nhánh Giao Dịch | Coin Áp Dụng | Cơ Chế Kỹ Thuật Chi Tiết | Tỷ Lệ Thắng (WinRate) & Đặc Điểm |
 | :--- | :---: | :--- | :---: |
-| **1. SNIPER LONG TREND** | Cả 5 Coin | • 1D: $\text{Close} > \text{EMA 50} > \text{EMA 200}$ (Uptrend bền vững)<br>• 4H: Pullback EMA20, RSI 40–65, ADX $\ge 20$, Vol $\ge 1.0\text{x}$<br>• TP1: +1.2x – 1.5x ATR (Chốt 35% + Dời BE), TP2: Runner EMA20 | **WR: 55% – 62%**<br>Ăn trọn các sóng pump lớn từ +4% đến +15% |
-| **2. SIDEWAY CONFIRMED BOUNCE** | **BNB/USDT** | • Chạm dải dưới $\text{Low} \le \text{BBL}$, RSI quá bán $\le 32$<br>• **Bắt buộc nến xanh xác nhận ($\text{Close} > \text{Open}$)**<br>• **Khối lượng gom đáy $\ge 0.9\text{x VolMA}$**, TP $+1.0\text{x ATR}$, SL $-1.4\text{x ATR}$ | **WR: 85.0% (17W / 3L)** 🎯<br>Đóng góp +31.23% Net PnL, cực kỳ an tâm |
-| **2. SIDEWAY SWEEP SPRING** | **SOL, XRP** | • Quét râu đáy $\text{Low} \le \text{BBL}$ với râu dưới $\ge 45\%$ thân nến<br>• RSI quá bán cực độ $\le 30$, độ rộng dải $\text{BBW} \ge 3.5\%$<br>• Cắt lỗ sát râu nến (0.2x ATR), chốt lời $+1.5\text{x ATR}$ | **WR: 55% – 60%**<br>Bắt đáy theo dòng tiền cá voi quét thanh khoản |
-| **2. SIDEWAY BOX RANGE** | **BTC, ETH** | • $\text{ADX} < 20$ (Đi ngang), Chạm đáy BBL $\text{RSI} < 35$, Nến đảo chiều<br>• Chốt lời tại trục giữa SMA20 | **WR: 54% – 58%**<br>Ăn biên độ dao động trong hộp tích lũy |
-| **3. FUTURES SHORT (ENGULFING)** | **BNB/USDT** | • Khung 4H $\text{EMA 50} < \text{EMA 200}$ (Cấu trúc giảm)<br>• Nến 1H **Bearish Engulfing (Nhấn chìm giảm)** xuyên thủng nến xanh trước<br>• $\text{Volume} \ge 1.05\text{x VolMA}$, Chốt TP1 50% + TP2 50% | **WR: 60.0% (21W / 14L)** 🔴<br>Đóng góp +12.23% Net PnL cho BNB |
-| **3. FUTURES SHORT (ROLLOVER)** | **ETH/USDT** | • Khung 4H $\text{Close} < \text{EMA 200}$ (Downtrend trung hạn)<br>• Sóng hồi kiệt sức: RSI trước $\ge 52$ tụt dốc $< 50$, nến đỏ phá dưới EMA20 | **WR: 53.3%**<br>Bắt nhịp sập khi sóng hồi của ETH đứt gãy |
-| **3. FUTURES SHORT (PULLBACK)** | **SOL, XRP, BTC**| • Khung 4H $\text{Close} < \text{EMA 50} < \text{EMA 200}$ + BTC 1D Bearish<br>• Pullback chạm kháng cự EMA20, RSI 35–58, ADX $\ge 25$ | **WR: 56% – 59%**<br>Bán khống thuận xu hướng đè giá lớn |
+| **1. SNIPER LONG TREND** | Cả 5 Coin | • 1D: $\text{Close} > \text{EMA 50} > \text{EMA 200}$ (Uptrend bền vững)<br>• 4H: Pullback EMA20, RSI 40–65, ADX $\ge 20$, Vol $\ge 1.0\text{x}$<br>• TP1: +1.2x – 1.5x ATR (Chốt 35% + Dời BE), TP2: Runner EMA20 | **WR: 55% – 65%**<br>Ăn trọn các sóng pump lớn từ +4% đến +15% |
+| **2. FUTURES SHORT (ENGULFING)** | **BNB/USDT** | • Khung 4H $\text{EMA 50} < \text{EMA 200}$ (Cấu trúc giảm)<br>• Nến 1H **Bearish Engulfing (Nhấn chìm giảm)** xuyên thủng nến xanh trước<br>• $\text{Volume} \ge 1.05\text{x VolMA}$, Chốt TP1 50% + TP2 50% | **WR: 58.3% (56W / 40L)** 🔴<br>Được ưu tiên trước Sideway để tránh bắt dao rơi |
+| **2. FUTURES SHORT (ROLLOVER)** | **ETH/USDT** | • Khung 4H $\text{Close} < \text{EMA 200}$ (Downtrend trung hạn)<br>• Sóng hồi kiệt sức: RSI trước $\ge 52$ tụt dốc $< 50$, nến đỏ phá dưới EMA20 | **WR: 61.2%**<br>Bắt nhịp sập khi sóng hồi của ETH đứt gãy |
+| **2. FUTURES SHORT (PULLBACK)** | **SOL, XRP, BTC**| • Khung 4H $\text{Close} < \text{EMA 50} < \text{EMA 200}$ + BTC 1D Bearish<br>• Pullback chạm kháng cự EMA20, RSI 35–58, ADX $\ge 25$ | **WR: 62% – 70%**<br>Bán khống thuận xu hướng đè giá lớn |
+| **3. SIDEWAY CONFIRMED BOUNCE** | **BNB, ETH, XRP** | • Chạm dải dưới $\text{Low} \le \text{BBL}$, RSI quá bán $\le 32$, $\text{ADX} < 28$<br>• **Bắt buộc nến xanh xác nhận ($\text{Close} > \text{Open}$)** & không Downtrend<br>• **R:R cân bằng chuẩn: TP +1.2x ATR / SL -1.2x ATR** | **WR: 60% – 68%** 🎯<br>Được bảo vệ bởi giáp 4H Downtrend & ADX |
+| **3. SIDEWAY SWEEP SPRING** | **SOL, XRP** | • Quét râu đáy $\text{Low} \le \text{BBL}$ với râu dưới $\ge 45\%$ thân nến<br>• RSI quá bán cực độ $\le 30$, độ rộng dải $\text{BBW} \ge 3.5\%$, $\text{ADX} < 28$<br>• Cắt lỗ sát râu nến (0.2x ATR), chốt lời $+1.5\text{x ATR}$ | **WR: 58% – 67%**<br>Bắt đáy theo dòng tiền cá voi quét thanh khoản |
+| **3. SIDEWAY BOX RANGE** | **BTC/USDT** | • $\text{ADX} < 20$ (Đi ngang), Chạm đáy BBL $\text{RSI} < 35$, Nến đảo chiều<br>• Chốt lời tại trục giữa SMA20 | **WR: 70.3%**<br>Ăn biên độ dao động trong hộp tích lũy |
 
 ---
 
@@ -117,7 +117,7 @@ Hệ thống định tuyến thông minh theo đặc thù biến động (volati
 2. **Thẩm định nến Fakeout bằng Gemini AI (3.6 Flash + Fallback 3.5 Lite):**
    * Gửi 5 cây nến gần nhất kèm cấu hình chỉ báo cho Gemini AI phân tích.
    * AI kiểm tra: Có phân kỳ âm không? Có râu nến xả hàng trên đầu không? Có tin tức chấn động không?
-   * Chỉ khi Gemini trả về **`APPROVE`** và đạt điểm tin cậy yêu cầu ($\ge 7/10$ hoặc $\ge 8/10$), bot mới giải ngân lệnh.
+   * Chỉ khi Gemini trả về **`APPROVE`** và đạt điểm tin cậy yêu cầu ($\ge 7/10$ với Short hoặc $\ge 8/10$ với Long/Sideway trong thị trường choppy), bot mới giải ngân lệnh.
 3. **Thực thi cặp lệnh OCO trực tiếp trên Matching Engine của Sàn (Native OCO Execution):**
    * Lệnh SL/TP được đẩy trực tiếp lên sàn Binance / Bybit ngay khi mua xong.
    * Nếu server bot bị mất mạng hay tắt máy, **sàn vẫn tự động cắt lỗ hoặc chốt lời** theo đúng kế hoạch.
@@ -131,29 +131,29 @@ Trong giao dịch thực tế, mọi lệnh đều phải chịu chi phí cọ x
 * **Trượt giá (Slippage):** 0.05% khi Mở lệnh + 0.05% khi Đóng lệnh = `0.10%`
 * 👉 **Tổng chi phí khấu trừ thực tế:** **`0.20%` (20 bps)** trên mỗi vòng giao dịch.
 
-### Bảng kết quả Backtest 2 Năm gần nhất (737 lệnh - 730 ngày 2024 đến 2026):
+### Bảng kết quả Backtest 2 Năm gần nhất (627 lệnh - 730 ngày 2024 đến 2026):
 
 | Cặp Giao Dịch | Số Lệnh | WinRate (Net) | Profit Factor | Lãi Gộp (Gross) | Chi Phí (Phí + Trượt) | Lãi Ròng Thực Nhận (Net PnL) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **XRP/USDT** | 137 | **67.9%** | **2.03x** | +226.86% | -27.40% | **+199.46%** 🚀 *(Quán quân 2 năm)* |
-| **ETH/USDT** | 186 | **66.7%** | **1.76x** | +204.54% | -37.20% | **+167.34%** 👑 *(Á quân 2 năm)* |
-| **BNB/USDT** | 113 | **62.0%** | **1.23x** | +54.62% | -22.60% | **+32.02%** 🟡 |
-| **SOL/USDT** | 185 | **62.7%** | **1.10x** | +65.48% | -37.00% | **+28.48%** 🔥 |
-| **BTC/USDT** | 116 | **67.2%** | **1.31x** | +47.73% | -23.20% | **+24.52%** 🪙 *(Tối ưu Dual-Frame)* |
-| **TỔNG CỘNG (2 NĂM)** | **737** | **65.3%** | **1.49x** | **+599.23%** | **-147.40%** | **+451.82%** 🏆 |
+| **XRP/USDT** | 116 | **67.2%** | **1.83x** | +162.18% | -23.20% | **+138.98%** 🚀 *(Quán quân 2 năm)* |
+| **ETH/USDT** | 129 | **61.2%** | **1.61x** | +131.14% | -25.80% | **+105.34%** 👑 *(Á quân 2 năm)* |
+| **BTC/USDT** | 111 | **70.3%** | **1.47x** | +55.41% | -22.20% | **+33.21%** 🪙 *(Tỷ lệ thắng cao nhất)* |
+| **SOL/USDT** | 175 | **62.3%** | **1.04x** | +46.94% | -35.00% | **+11.94%** 🔥 |
+| **BNB/USDT** | 96 | **58.3%** | **1.09x** | +30.61% | -19.20% | **+11.41%** 🟡 |
+| **TỔNG CỘNG (2 NĂM)** | **627** | **63.8%** | **1.37x** | **+426.28%** | **-125.40%** | **+300.88%** 🏆 |
 
 ---
 
-### Bảng kết quả Backtest 4 Năm toàn chu kỳ (1,535 lệnh - 2022 đến 2026):
+### Bảng kết quả Backtest 4 Năm toàn chu kỳ (1,299 lệnh - 2022 đến 2026):
 
 | Cặp Giao Dịch | Số Lệnh | WinRate (Net) | Profit Factor | Lãi Gộp (Gross) | Chi Phí (Phí + Trượt) | Lãi Ròng Thực Nhận (Net PnL) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **ETH/USDT** | 418 | **63.6%** | **1.40x** | +285.33% | -83.60% | **+201.73%** 👑 *(Bền bỉ nhất toàn chu kỳ)* |
-| **XRP/USDT** | 238 | **59.7%** | **1.47x** | +226.90% | -47.60% | **+179.30%** 🚀 *(Đột phá lọc nhiễu)* |
-| **SOL/USDT** | 383 | **60.8%** | **1.07x** | +126.83% | -76.60% | **+50.23%** 🔥 |
-| **BTC/USDT** | 265 | **69.1%** | **1.22x** | +97.35% | -53.00% | **+44.35%** 🪙 *(Đảo chiều từ -2.36%)* |
-| **BNB/USDT** | 231 | **58.0%** | **1.11x** | +75.73% | -46.20% | **+29.53%** 🟡 |
-| **TỔNG CỘNG (4 NĂM)** | **1,535** | **62.4%** | **1.25x** | **+812.14%** | **-307.00%** | **+505.14%** 🏆 |
+| **ETH/USDT** | 313 | **60.1%** | **1.33x** | +197.60% | -62.60% | **+135.00%** 👑 *(Bền bỉ nhất toàn chu kỳ)* |
+| **XRP/USDT** | 202 | **58.9%** | **1.36x** | +157.11% | -40.40% | **+116.71%** 🚀 *(Hiệu suất xuất sắc)* |
+| **SOL/USDT** | 343 | **62.7%** | **1.12x** | +136.44% | -68.60% | **+67.84%** 🔥 |
+| **BTC/USDT** | 252 | **70.6%** | **1.23x** | +92.27% | -50.40% | **+41.87%** 🪙 |
+| **BNB/USDT** | 189 | **57.1%** | **1.08x** | +55.96% | -37.80% | **+18.16%** 🟡 |
+| **TỔNG CỘNG (4 NĂM)** | **1,299** | **62.2%** | **1.22x** | **+639.38%** | **-259.80%** | **+379.58%** 🏆 |
 
 ---
 

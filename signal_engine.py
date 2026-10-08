@@ -193,81 +193,7 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
                 }
 
         # =========================================================================
-        # NHÁNH 2: CHIẾN LƯỢC SIDEWAY MEAN-REVERSION (ĐỊNH TUYẾN THEO COIN)
-        # =========================================================================
-        enable_dual = getattr(config, 'ENABLE_DUAL_REGIME', True) and sw_cfg.get('enabled', True)
-        if strategy_type is None and enable_dual:
-            sw_mode = sw_cfg.get('mode', 'BOX_RANGE')
-
-            if sw_mode == 'SWEEP_SPRING':
-                # Chiến lược Liquidity Sweep Spring chuyên biệt cho SOL, XRP
-                pinbar_min = sw_cfg.get('pinbar_min', 0.45)
-                sw_rsi_max = sw_cfg.get('rsi_max', 30)
-                sw_bbw_min = sw_cfg.get('bbw_min', 3.5)
-                require_not_1d_down = sw_cfg.get('require_not_1d_downtrend', False)
-                macro_ok = not (require_not_1d_down and is_downtrend_4h)
-                lower_wick = min(close_1h, open_1h) - low_1h
-                total_candle = high_1h - low_1h + 1e-8
-                is_sweep_spring = macro_ok and (low_1h <= bbl_1h) and (lower_wick / total_candle >= pinbar_min) and (rsi_1h <= sw_rsi_max) and (bbw_1h >= sw_bbw_min)
-
-                if is_sweep_spring:
-                    strategy_type = "SIDEWAY_RANGE"
-                    order_side = "BUY"
-                    diagnostics["step2_trend_4h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [SWEEP SPRING ({ex_tag})] Nến rút chân quét thanh khoản đáy BBL (Râu dưới {lower_wick/total_candle*100:.0f}%)."
-                    }
-                    diagnostics["step3_trigger_1h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [SPRING BOUNCE] RSI cực độ quá bán={rsi_1h:.1f} <= {sw_rsi_max}, BB Width={bbw_1h:.1f}%, Chốt lời +1.5x ATR."
-                    }
-            elif sw_mode == 'CONFIRMED_BOUNCE':
-                # Chiến lược Confirmed Bullish Reversal cho BNB (WR 85%, nến xanh xác nhận + Volume)
-                sw_rsi_max = sw_cfg.get('rsi_max', 32)
-                sw_bbw_min = sw_cfg.get('bbw_min', 2.5)
-                sw_vol_mult = sw_cfg.get('vol_mult', 0.9)
-                is_touch = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
-                is_green_reversal = (close_1h > open_1h)
-                is_vol_confirmed = (vol_ratio >= sw_vol_mult)
-                is_valid_bounce = is_touch and (rsi_1h <= sw_rsi_max) and is_green_reversal and is_vol_confirmed and (bbw_1h >= sw_bbw_min)
-
-                if is_valid_bounce:
-                    strategy_type = "SIDEWAY_RANGE"
-                    order_side = "BUY"
-                    diagnostics["step2_trend_4h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [BNB CONFIRMED BOUNCE ({ex_tag})] Chạm đáy dải BBL (${bbl_1h:,.2f}), RSI quá bán={rsi_1h:.1f} <= {sw_rsi_max}."
-                    }
-                    diagnostics["step3_trigger_1h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [BULLISH CONFIRMED] Nến xanh xác nhận đảo chiều (Close > Open), Vol={vol_ratio:.2f}x >= {sw_vol_mult}x."
-                    }
-            else:
-                # Chiến lược Box Range Mean-Reversion cho BTC, ETH
-                sideway_adx_max = sw_cfg.get('adx_max', getattr(config, 'SIDEWAY_ADX_MAX', 20))
-                sideway_rsi_max = sw_cfg.get('rsi_max', getattr(config, 'SIDEWAY_RSI_MAX', 35))
-                sideway_bbw_min = sw_cfg.get('bbw_min', getattr(config, 'SIDEWAY_BBW_MIN', 3.0))
-
-                is_low_adx = adx_1h < sideway_adx_max
-                is_touch_bbl = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
-                is_oversold = rsi_1h < sideway_rsi_max
-                is_enough_width = bbw_1h >= sideway_bbw_min
-                is_bullish_reversal = (close_1h >= open_1h) or ((close_1h - low_1h) >= 0.35 * (high_1h - low_1h + 1e-8))
-
-                if is_low_adx and is_touch_bbl and is_oversold and is_enough_width and is_bullish_reversal:
-                    strategy_type = "SIDEWAY_RANGE"
-                    order_side = "BUY"
-                    diagnostics["step2_trend_4h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [BOX RANGE ({ex_tag})] ADX={adx_1h:.1f} < {sideway_adx_max} (Thị trường đi ngang tích lũy)."
-                    }
-                    diagnostics["step3_trigger_1h"] = {
-                        "status": "PASS",
-                        "detail": f"📦 [BBL BOUNCE] Chạm đáy Lower BB (${bbl_1h:,.2f}), RSI={rsi_1h:.1f} < {sideway_rsi_max}, Chốt lời trục giữa SMA20."
-                    }
-
-        # =========================================================================
-        # NHÁNH 3: CHIẾN LƯỢC FUTURES BÁN KHỐNG (SHORT ĐỊNH TUYẾN THEO COIN)
+        # NHÁNH 2: CHIẾN LƯỢC FUTURES BÁN KHỐNG (SHORT ĐƯỢC ƯU TIÊN TRƯỚC SIDEWAY!)
         # =========================================================================
         enable_short = getattr(config, 'ENABLE_FUTURES_SHORT_LIVE', getattr(config, 'ENABLE_FUTURES_SHORT', True))
         short_mode = short_cfg.get('mode', 'TREND_PULLBACK')
@@ -334,6 +260,81 @@ def analyze_technical_signal(symbol: str, exchange_name: str = 'binance') -> tup
                             "status": "PASS",
                             "detail": f"📉 [SHORT TRIGGER] Nến 1H Pullback dưới EMA20, RSI={rsi_1h:.1f}, ADX={adx_1h:.1f} >= {short_adx_min}, Volume={vol_ratio:.2f}x."
                         }
+
+        # =========================================================================
+        # NHÁNH 3: CHIẾN LƯỢC SIDEWAY MEAN-REVERSION (ĐƯỢC BẢO VỆ BỞI GIÁP DOWNTREND & ADX)
+        # =========================================================================
+        enable_dual = getattr(config, 'ENABLE_DUAL_REGIME', True) and sw_cfg.get('enabled', True)
+        is_hard_downtrend = bool((close_4h < ema50_4h and ema50_4h < ema200_4h) or (close_4h < ema200_4h and ema20_1h < ema50_4h))
+        is_strong_trend_adx = bool(adx_1h >= 28)  # ADX >= 28: Xu hướng xả mạnh, CẤM BẮT ĐÁY!
+
+        if strategy_type is None and enable_dual and not is_hard_downtrend and not is_strong_trend_adx:
+            sw_mode = sw_cfg.get('mode', 'BOX_RANGE')
+
+            if sw_mode == 'SWEEP_SPRING':
+                # Chiến lược Liquidity Sweep Spring chuyên biệt cho SOL, XRP
+                pinbar_min = sw_cfg.get('pinbar_min', 0.45)
+                sw_rsi_max = sw_cfg.get('rsi_max', 30)
+                sw_bbw_min = sw_cfg.get('bbw_min', 3.5)
+                lower_wick = min(close_1h, open_1h) - low_1h
+                total_candle = high_1h - low_1h + 1e-8
+                is_sweep_spring = (low_1h <= bbl_1h) and (lower_wick / total_candle >= pinbar_min) and (rsi_1h <= sw_rsi_max) and (bbw_1h >= sw_bbw_min)
+
+                if is_sweep_spring:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [SWEEP SPRING ({ex_tag})] Nến rút chân quét thanh khoản đáy BBL (Râu dưới {lower_wick/total_candle*100:.0f}%)."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [SPRING BOUNCE] RSI cực độ quá bán={rsi_1h:.1f} <= {sw_rsi_max}, BB Width={bbw_1h:.1f}%, Chốt lời +1.5x ATR."
+                    }
+            elif sw_mode == 'CONFIRMED_BOUNCE':
+                # Chiến lược Confirmed Bullish Reversal cho BNB, ETH, XRP (Nến xanh xác nhận + Volume + R:R chuẩn)
+                sw_rsi_max = sw_cfg.get('rsi_max', 32)
+                sw_bbw_min = sw_cfg.get('bbw_min', 2.5)
+                sw_vol_mult = sw_cfg.get('vol_mult', 0.9)
+                is_touch = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
+                is_green_reversal = (close_1h > open_1h)
+                is_vol_confirmed = (vol_ratio >= sw_vol_mult)
+                is_valid_bounce = is_touch and (rsi_1h <= sw_rsi_max) and is_green_reversal and is_vol_confirmed and (bbw_1h >= sw_bbw_min)
+
+                if is_valid_bounce:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [CONFIRMED BOUNCE ({ex_tag})] Chạm đáy dải BBL (${bbl_1h:,.2f}), RSI quá bán={rsi_1h:.1f} <= {sw_rsi_max}."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BULLISH CONFIRMED] Nến xanh xác nhận đảo chiều (Close > Open), Vol={vol_ratio:.2f}x >= {sw_vol_mult}x."
+                    }
+            else:
+                # Chiến lược Box Range Mean-Reversion cho BTC
+                sideway_adx_max = sw_cfg.get('adx_max', getattr(config, 'SIDEWAY_ADX_MAX', 20))
+                sideway_rsi_max = sw_cfg.get('rsi_max', getattr(config, 'SIDEWAY_RSI_MAX', 35))
+                sideway_bbw_min = sw_cfg.get('bbw_min', getattr(config, 'SIDEWAY_BBW_MIN', 3.0))
+
+                is_low_adx = adx_1h < sideway_adx_max
+                is_touch_bbl = (low_1h <= bbl_1h * 1.002) or (close_1h <= bbl_1h * 1.005)
+                is_oversold = rsi_1h < sideway_rsi_max
+                is_enough_width = bbw_1h >= sideway_bbw_min
+                is_bullish_reversal = (close_1h >= open_1h) or ((close_1h - low_1h) >= 0.35 * (high_1h - low_1h + 1e-8))
+
+                if is_low_adx and is_touch_bbl and is_oversold and is_enough_width and is_bullish_reversal:
+                    strategy_type = "SIDEWAY_RANGE"
+                    order_side = "BUY"
+                    diagnostics["step2_trend_4h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BOX RANGE ({ex_tag})] ADX={adx_1h:.1f} < {sideway_adx_max} (Thị trường đi ngang tích lũy)."
+                    }
+                    diagnostics["step3_trigger_1h"] = {
+                        "status": "PASS",
+                        "detail": f"📦 [BBL BOUNCE] Chạm đáy Lower BB (${bbl_1h:,.2f}), RSI={rsi_1h:.1f} < {sideway_rsi_max}, Chốt lời trục giữa SMA20."
+                    }
 
         # =========================================================================
         # TỔNG HỢP VÀ ĐÓNG GÓI TÍN HIỆU

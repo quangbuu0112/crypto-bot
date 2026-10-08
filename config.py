@@ -101,8 +101,9 @@ ROUND_TRIP_FRICTION_PCT = (TAKER_FEE_PCT + SLIPPAGE_PCT) * 2.0 # Tổng chi phí
 # ==============================================================================
 ENABLE_BTC_MACRO_FILTER = True         # Giáp 1: BTC 1D < EMA50 & RSI < 45 -> Cấm bắt đáy Altcoin
 ENABLE_PANIC_VOLUME_FILTER = True      # Giáp 2: Nến đỏ xả > 2.2x Volume -> Chặn bắt dao rơi
-ENABLE_CONSECUTIVE_LOSS_COOLDOWN = True # Giáp 3: 2 lệnh SL liên tiếp trong 72h -> Tạm khóa coin 3 ngày
-COOLDOWN_HOURS = 72                    # Thời gian tạm khóa coin (72 giờ / 3 ngày)
+ENABLE_CONSECUTIVE_LOSS_COOLDOWN = True # Giáp 3: Tự động ngắt mạch bảo vệ tài khoản
+SINGLE_SL_COOLDOWN_HOURS = 4           # Vừa dính 1 SL -> Tạm dừng coin đó 4 giờ để tránh bắt dao rơi liên tiếp
+COOLDOWN_HOURS = 72                    # Dính 2 SL liên tiếp -> Tạm khóa coin 72 giờ (3 ngày)
 
 # ==============================================================================
 # 🎯 CẤU HÌNH TỐI ƯU HÓA ĐẶC THÙ RIÊNG CHO TỪNG ĐỒNG COIN (COIN-SPECIFIC TUNING)
@@ -117,7 +118,7 @@ COIN_CUSTOM_CONFIG = {
     'ETH/USDT': {
         'desc': 'Top 2 Market: Long Trend Runner TP2=5x, Sideway Confirmed Bounce WR 73%, Short RSI Rollover Deep Wave WR 69%',
         'long': {'atr_sl': 1.8, 'tp1_mult': 1.5, 'tp2_mult': 5.0, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 20, 'vol_mult': 0.9, 'tp1_share': 0.35, 'tp2_share': 0.65},
-        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 38, 'bbw_min': 2.5, 'vol_mult': 0.9, 'sl_mult': 1.4, 'tp_mult': 1.0, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H + Volume gom (WR 73%, Net +53.1%)'},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 38, 'bbw_min': 2.5, 'vol_mult': 0.9, 'sl_mult': 1.2, 'tp_mult': 1.2, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H + Volume gom (WR 73%, Net +53.1%)'},
         'short': {'mode': 'RSI_ROLLOVER', 'atr_sl': 1.8, 'tp1_mult': 1.2, 'tp2_mult': 3.5, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'SOL/USDT': {
@@ -129,13 +130,13 @@ COIN_CUSTOM_CONFIG = {
     'XRP/USDT': {
         'desc': 'High Volatility: Long Trend ADX>=28 lọc nhiễu, Sideway Confirmed Bounce nến xanh, Short ADX>=30',
         'long': {'atr_sl': 1.6, 'tp1_mult': 1.5, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 28, 'vol_mult': 0.9, 'tp1_share': 0.35, 'tp2_share': 0.65},
-        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 30, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.5, 'sl_mult': 1.4, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (WR 63.2%, Net +65.1%)'},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 30, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.5, 'sl_mult': 1.2, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (WR 63.2%, Net +65.1%)'},
         'short': {'mode': 'TREND_PULLBACK', 'adx_min': 30, 'rsi_min': 35, 'rsi_max': 58, 'atr_sl': 1.6, 'tp1_mult': 1.0, 'tp2_mult': 3.0, 'tp1_share': 0.35, 'tp2_share': 0.65}
     },
     'BNB/USDT': {
         'desc': 'Exchange Defensive: Long Trend Dual-Frame, Sideway Confirmed Bullish Bounce (WR 85%), Short Bearish Engulfing',
         'long': {'atr_sl': 1.8, 'tp1_mult': 1.4, 'tp2_mult': 3.5, 'rsi_min': 40, 'rsi_max': 65, 'adx_min': 24, 'vol_mult': 1.0, 'tp1_share': 0.35, 'tp2_share': 0.65, 'require_ema20_gt_ema50': True, 'adx_1d_min': 18},
-        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 32, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.0, 'sl_mult': 1.4, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (Close > Open) + Volume gom đáy (WR 85%, Net PnL +31.2%)'},
+        'sideway': {'enabled': True, 'mode': 'CONFIRMED_BOUNCE', 'rsi_max': 32, 'bbw_min': 2.5, 'vol_mult': 0.9, 'tp_mult': 1.2, 'sl_mult': 1.2, 'desc': 'Bắt đáy BBL xác nhận nến xanh 4H (Close > Open) + Volume gom đáy (WR 85%, Net PnL +31.2%)'},
         'short': {'mode': 'BEARISH_ENGULFING', 'atr_sl': 1.2, 'tp1_mult': 1.3, 'tp2_mult': 2.5, 'tp1_share': 0.50, 'tp2_share': 0.50, 'vol_mult': 1.05}
     }
 }

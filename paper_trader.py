@@ -105,8 +105,9 @@ def get_current_paper_balance(exchange_name: str = None):
 
 def is_symbol_in_cooldown(symbol: str, exchange_name: str = None) -> dict:
     """
-    🛡️ GIÁP 3: MẠCH NGẮT CHUỖI THUA (CONSECUTIVE LOSS COOLDOWN)
-    Nếu 1 coin dính 2 lệnh SL liên tiếp trong vòng 72 giờ -> Tạm khóa 72h để bảo toàn vốn.
+    🛡️ GIÁP 3: MẠCH NGẮT CHUỖI THUA & THỜI GIAN HẠ NHIỆT (2-TIER COOLDOWN)
+    - Tầng 1: Vừa dính 1 SL -> Tạm khóa 4h (SINGLE_SL_COOLDOWN_HOURS) để tránh bắt dao rơi spam re-entry.
+    - Tầng 2: Dính 2 SL liên tiếp -> Tạm khóa 72h (COOLDOWN_HOURS) để bảo toàn vốn.
     """
     if not getattr(config, 'ENABLE_CONSECUTIVE_LOSS_COOLDOWN', True):
         return {"in_cooldown": False}
@@ -118,17 +119,18 @@ def is_symbol_in_cooldown(symbol: str, exchange_name: str = None) -> dict:
         and (exchange_name is None or t.get('exchange', 'binance').lower() == exchange_name.lower())
         and t.get('status') in ['CLOSED_SL', 'CLOSED_TP', 'CLOSED_TP2', 'CLOSED_BE', 'CLOSED_TIMEOUT']
     ]
-    if len(closed_sym_trades) < 2:
+    if not closed_sym_trades:
         return {"in_cooldown": False}
 
-    last_two = closed_sym_trades[-2:]
-    if all(t.get('status') == 'CLOSED_SL' for t in last_two):
+    now_dt = datetime.now(timezone.utc)
+
+    # 1. Kiểm tra Tầng 2: Dính 2 SL liên tiếp trong vòng 72h
+    if len(closed_sym_trades) >= 2 and all(t.get('status') == 'CLOSED_SL' for t in closed_sym_trades[-2:]):
         try:
-            last_closed_at = last_two[-1].get('closed_at')
+            last_closed_at = closed_sym_trades[-1].get('closed_at')
             if last_closed_at:
                 clean_time_str = last_closed_at.replace(' UTC', '').strip()
                 last_dt = datetime.strptime(clean_time_str, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
-                now_dt = datetime.now(timezone.utc)
                 hours_passed = (now_dt - last_dt).total_seconds() / 3600.0
                 cooldown_limit = getattr(config, 'COOLDOWN_HOURS', 72)
                 if hours_passed < cooldown_limit:
@@ -136,7 +138,26 @@ def is_symbol_in_cooldown(symbol: str, exchange_name: str = None) -> dict:
                     return {
                         "in_cooldown": True,
                         "remaining_hours": remaining_h,
-                        "detail": f"🛡️ [GIÁP 3: COOLDOWN] {symbol} ({exchange_name or 'All'}) dính 2 SL liên tiếp. Tạm khóa còn {remaining_h}h."
+                        "detail": f"🛡️ [GIÁP 3: MẠCH NGẮT 72H] {symbol} ({exchange_name or 'All'}) dính 2 SL liên tiếp. Tạm khóa còn {remaining_h}h."
+                    }
+        except Exception:
+            pass
+
+    # 2. Kiểm tra Tầng 1: Vừa dính 1 SL gần nhất -> Khóa tạm 4h hạ nhiệt
+    single_limit = getattr(config, 'SINGLE_SL_COOLDOWN_HOURS', 4)
+    if single_limit > 0 and closed_sym_trades[-1].get('status') == 'CLOSED_SL':
+        try:
+            last_closed_at = closed_sym_trades[-1].get('closed_at')
+            if last_closed_at:
+                clean_time_str = last_closed_at.replace(' UTC', '').strip()
+                last_dt = datetime.strptime(clean_time_str, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+                hours_passed = (now_dt - last_dt).total_seconds() / 3600.0
+                if hours_passed < single_limit:
+                    remaining_h = round(single_limit - hours_passed, 1)
+                    return {
+                        "in_cooldown": True,
+                        "remaining_hours": remaining_h,
+                        "detail": f"🛡️ [GIÁP 3: HẠ NHIỆT 4H] {symbol} ({exchange_name or 'All'}) vừa dính SL. Tạm dừng {remaining_h}h tránh bắt dao rơi."
                     }
         except Exception:
             pass

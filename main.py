@@ -120,8 +120,6 @@ def run_bot_cycle():
             # Điều phối ngưỡng điểm thông minh theo chiến lược
             if strat_type == "FUTURES_SHORT":
                 req_score = getattr(market_health, 'min_confidence_score_short', 7) if market_health else 7
-            elif strat_type == "SIDEWAY_RANGE" and market_health and market_health.market_regime == "CHOPPY_CAUTION":
-                req_score = 7  # Thị trường sideway rất thuận lợi cho chiến lược bắt đáy biên dưới
             else:
                 req_score = market_health.min_confidence_score if market_health else 7
 

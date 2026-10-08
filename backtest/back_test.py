@@ -23,6 +23,11 @@ import pandas_ta as ta
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
+if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
 
 import config  # noqa: E402
 
@@ -266,186 +271,7 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                 continue
 
         # =========================================================================
-        # NHÁNH 2: SIDEWAY MEAN-REVERSION (ĐỊNH TUYẾN THEO TỪNG COIN)
-        # =========================================================================
-        enable_sideway = getattr(config, "ENABLE_DUAL_REGIME", True) and sw_cfg.get('enabled', True)
-        if enable_sideway:
-            sw_mode = sw_cfg.get('mode', 'BOX_RANGE')
-            if sw_mode == 'SWEEP_SPRING':
-                # Sweep Spring cho SOL, XRP
-                pinbar_min = sw_cfg.get('pinbar_min', 0.45)
-                sw_rsi_max = sw_cfg.get('rsi_max', 30)
-                sw_bbw_min = sw_cfg.get('bbw_min', 3.5)
-                sw_tp_mult = sw_cfg.get('tp_mult', 1.5)
-                sw_wick_buf = sw_cfg.get('sl_wick_buf', 0.2)
-                require_not_1d_down = sw_cfg.get('require_not_1d_downtrend', False)
-
-                macro_ok = not (require_not_1d_down and trend_down[i] == 1.0)
-                lower_wick = min(c, o) - l
-                total_candle = h - l + 1e-8
-                if macro_ok and l <= bbl[i] and (lower_wick / total_candle >= pinbar_min) and (r <= sw_rsi_max) and (bbw[i] >= sw_bbw_min):
-                    entry_price = c
-                    sl = l - (sw_wick_buf * atr_val)
-                    tp = entry_price + (sw_tp_mult * atr_val)
-                    sl_pct = (entry_price - sl) / entry_price
-                    tp_pct = (tp - entry_price) / entry_price
-
-                    result = "SIDEWAY"
-                    pnl_pct = 0.0
-                    exit_price = entry_price
-                    end = min(i + 1 + 24, n)
-
-                    for j in range(i + 1, end):
-                        if highs[j] >= tp:
-                            result = "WIN"
-                            exit_price = tp
-                            pnl_pct = tp_pct * 100
-                            break
-                        elif lows[j] <= sl:
-                            result = "LOSS"
-                            exit_price = sl
-                            pnl_pct = -sl_pct * 100
-                            break
-
-                    if result == "SIDEWAY":
-                        exit_price = closes[end - 1]
-                        rem_pct = (exit_price - entry_price) / entry_price
-                        pnl_pct = rem_pct * 100
-
-                    gross_pnl = pnl_pct
-                    net_pnl = round(gross_pnl - friction_pct, 3)
-                    final_result = "WIN" if net_pnl > 0 else "LOSS"
-
-                    trade_data = {
-                        "symbol": symbol,
-                        "type": "SIDEWAY_RANGE",
-                        "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
-                        "entry_price": round(entry_price, 6),
-                        "exit_price": round(exit_price, 6),
-                        "rsi": round(float(r), 2),
-                        "adx": round(float(adx_val), 2),
-                        "result": final_result,
-                        "gross_pnl_pct": round(gross_pnl, 3),
-                        "fee_pct": round(friction_pct, 3),
-                        "pnl_pct": net_pnl,
-                    }
-                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
-                    continue
-            elif sw_mode == 'CONFIRMED_BOUNCE':
-                # Confirmed Bullish Reversal cho BNB (WR 85%, nến xanh xác nhận + Volume)
-                sw_rsi_max = sw_cfg.get('rsi_max', 32)
-                sw_bbw_min = sw_cfg.get('bbw_min', 2.5)
-                sw_vol_mult = sw_cfg.get('vol_mult', 0.9)
-                sw_sl_mult = sw_cfg.get('sl_mult', 1.4)
-                sw_tp_mult = sw_cfg.get('tp_mult', 1.0)
-
-                if (l <= bbl[i] * 1.002 or c <= bbl[i]) and (r <= sw_rsi_max) and (c > o) and (v >= sw_vol_mult * v_m) and (bbw[i] >= sw_bbw_min):
-                    entry_price = c
-                    sl = entry_price - (sw_sl_mult * atr_val)
-                    tp = entry_price + (sw_tp_mult * atr_val)
-                    sl_pct = (entry_price - sl) / entry_price
-                    tp_pct = (tp - entry_price) / entry_price
-
-                    result = "SIDEWAY"
-                    pnl_pct = 0.0
-                    exit_price = entry_price
-                    end = min(i + 1 + 24, n)
-
-                    for j in range(i + 1, end):
-                        if highs[j] >= tp:
-                            result = "WIN"
-                            exit_price = tp
-                            pnl_pct = tp_pct * 100
-                            break
-                        elif lows[j] <= sl:
-                            result = "LOSS"
-                            exit_price = sl
-                            pnl_pct = -sl_pct * 100
-                            break
-
-                    if result == "SIDEWAY":
-                        exit_price = closes[end - 1]
-                        rem_pct = (exit_price - entry_price) / entry_price
-                        pnl_pct = rem_pct * 100
-
-                    gross_pnl = pnl_pct
-                    net_pnl = round(gross_pnl - friction_pct, 3)
-                    final_result = "WIN" if net_pnl > 0 else "LOSS"
-
-                    trade_data = {
-                        "symbol": symbol,
-                        "type": "SIDEWAY_RANGE",
-                        "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
-                        "entry_price": round(entry_price, 6),
-                        "exit_price": round(exit_price, 6),
-                        "rsi": round(float(r), 2),
-                        "adx": round(float(adx_val), 2),
-                        "result": final_result,
-                        "gross_pnl_pct": round(gross_pnl, 3),
-                        "fee_pct": round(friction_pct, 3),
-                        "pnl_pct": net_pnl,
-                    }
-                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
-                    continue
-            else:
-                # Box Range cho BTC, ETH
-                sideway_adx_max = sw_cfg.get('adx_max', getattr(config, 'SIDEWAY_ADX_MAX', 20))
-                sideway_rsi_max = sw_cfg.get('rsi_max', getattr(config, 'SIDEWAY_RSI_MAX', 35))
-                sideway_bbw_min = sw_cfg.get('bbw_min', getattr(config, 'SIDEWAY_BBW_MIN', 3.0))
-
-                if adx_val < sideway_adx_max and (l <= bbl[i] * 1.002 or c <= bbl[i]) and r < sideway_rsi_max and bbw[i] >= sideway_bbw_min:
-                    is_reversal = (c >= o) or ((c - l) >= 0.35 * (h - l + 1e-8))
-                    if is_reversal:
-                        entry_price = c
-                        sl = entry_price - (1.2 * atr_val)
-                        tp = max(bbm[i], entry_price + 1.2 * atr_val)
-                        sl_pct = (entry_price - sl) / entry_price
-                        tp_pct = (tp - entry_price) / entry_price
-
-                        result = "SIDEWAY"
-                        pnl_pct = 0.0
-                        exit_price = entry_price
-                        end = min(i + 1 + 24, n)
-
-                        for j in range(i + 1, end):
-                            if highs[j] >= tp:
-                                result = "WIN"
-                                exit_price = tp
-                                pnl_pct = tp_pct * 100
-                                break
-                            elif lows[j] <= sl:
-                                result = "LOSS"
-                                exit_price = sl
-                                pnl_pct = -sl_pct * 100
-                                break
-
-                        if result == "SIDEWAY":
-                            exit_price = closes[end - 1]
-                            rem_pct = (exit_price - entry_price) / entry_price
-                            pnl_pct = rem_pct * 100
-
-                        gross_pnl = pnl_pct
-                        net_pnl = round(gross_pnl - friction_pct, 3)
-                        final_result = "WIN" if net_pnl > 0 else "LOSS"
-
-                        trade_data = {
-                            "symbol": symbol,
-                            "type": "SIDEWAY_RANGE",
-                            "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
-                            "entry_price": round(entry_price, 6),
-                            "exit_price": round(exit_price, 6),
-                            "rsi": round(float(r), 2),
-                            "adx": round(float(adx_val), 2),
-                            "result": final_result,
-                            "gross_pnl_pct": round(gross_pnl, 3),
-                            "fee_pct": round(friction_pct, 3),
-                            "pnl_pct": net_pnl,
-                        }
-                        trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
-                        continue
-
-        # =========================================================================
-        # NHÁNH 3: FUTURES SHORT DOWNTREND REGIME (ĐỊNH TUYẾN THEO TỪNG COIN)
+        # NHÁNH 2: FUTURES SHORT DOWNTREND REGIME (ƯU TIÊN TRƯỚC SIDEWAY!)
         # =========================================================================
         enable_short = getattr(config, "ENABLE_FUTURES_SHORT", True)
         short_mode = short_cfg.get('mode', 'TREND_PULLBACK')
@@ -553,6 +379,187 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                     "pnl_pct": net_pnl,
                 }
                 trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                continue
+
+        # =========================================================================
+        # NHÁNH 3: SIDEWAY MEAN-REVERSION (ĐƯỢC BẢO VỆ BỞI GIÁP DOWNTREND & ADX)
+        # =========================================================================
+        enable_sideway = getattr(config, "ENABLE_DUAL_REGIME", True) and sw_cfg.get('enabled', True)
+        is_hard_downtrend = (c < ema_50[i] < ema_200[i])
+        is_strong_trend_adx = adx_val >= 30  # ADX >= 30: Xu hướng xả mạnh, CẤM BẮT ĐÁY!
+
+        if enable_sideway and not is_hard_downtrend and not is_strong_trend_adx:
+            sw_mode = sw_cfg.get('mode', 'BOX_RANGE')
+            if sw_mode == 'SWEEP_SPRING':
+                # Sweep Spring cho SOL, XRP
+                pinbar_min = sw_cfg.get('pinbar_min', 0.45)
+                sw_rsi_max = sw_cfg.get('rsi_max', 30)
+                sw_bbw_min = sw_cfg.get('bbw_min', 3.5)
+                sw_tp_mult = sw_cfg.get('tp_mult', 1.5)
+                sw_wick_buf = sw_cfg.get('sl_wick_buf', 0.2)
+
+                lower_wick = min(c, o) - l
+                total_candle = h - l + 1e-8
+                if l <= bbl[i] and (lower_wick / total_candle >= pinbar_min) and (r <= sw_rsi_max) and (bbw[i] >= sw_bbw_min):
+                    entry_price = c
+                    sl = l - (sw_wick_buf * atr_val)
+                    tp = entry_price + (sw_tp_mult * atr_val)
+                    sl_pct = (entry_price - sl) / entry_price
+                    tp_pct = (tp - entry_price) / entry_price
+
+                    result = "SIDEWAY"
+                    pnl_pct = 0.0
+                    exit_price = entry_price
+                    end = min(i + 1 + 24, n)
+
+                    for j in range(i + 1, end):
+                        if highs[j] >= tp:
+                            result = "WIN"
+                            exit_price = tp
+                            pnl_pct = tp_pct * 100
+                            break
+                        elif lows[j] <= sl:
+                            result = "LOSS"
+                            exit_price = sl
+                            pnl_pct = -sl_pct * 100
+                            break
+
+                    if result == "SIDEWAY":
+                        exit_price = closes[end - 1]
+                        rem_pct = (exit_price - entry_price) / entry_price
+                        pnl_pct = rem_pct * 100
+
+                    gross_pnl = pnl_pct
+                    net_pnl = round(gross_pnl - friction_pct, 3)
+                    final_result = "WIN" if net_pnl > 0 else "LOSS"
+
+                    trade_data = {
+                        "symbol": symbol,
+                        "type": "SIDEWAY_RANGE",
+                        "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                        "entry_price": round(entry_price, 6),
+                        "exit_price": round(exit_price, 6),
+                        "rsi": round(float(r), 2),
+                        "adx": round(float(adx_val), 2),
+                        "result": final_result,
+                        "gross_pnl_pct": round(gross_pnl, 3),
+                        "fee_pct": round(friction_pct, 3),
+                        "pnl_pct": net_pnl,
+                    }
+                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                    continue
+            elif sw_mode == 'CONFIRMED_BOUNCE':
+                # Confirmed Bullish Reversal cho BNB, ETH, XRP (Nến xanh xác nhận + Volume + R:R chuẩn)
+                sw_rsi_max = sw_cfg.get('rsi_max', 32)
+                sw_bbw_min = sw_cfg.get('bbw_min', 2.5)
+                sw_vol_mult = sw_cfg.get('vol_mult', 0.9)
+                sw_sl_mult = sw_cfg.get('sl_mult', 1.2)
+                sw_tp_mult = sw_cfg.get('tp_mult', 1.2)
+
+                if (l <= bbl[i] * 1.002 or c <= bbl[i]) and (r <= sw_rsi_max) and (c > o) and (v >= sw_vol_mult * v_m) and (bbw[i] >= sw_bbw_min):
+                    entry_price = c
+                    sl = entry_price - (sw_sl_mult * atr_val)
+                    tp = entry_price + (sw_tp_mult * atr_val)
+                    sl_pct = (entry_price - sl) / entry_price
+                    tp_pct = (tp - entry_price) / entry_price
+
+                    result = "SIDEWAY"
+                    pnl_pct = 0.0
+                    exit_price = entry_price
+                    end = min(i + 1 + 24, n)
+
+                    for j in range(i + 1, end):
+                        if highs[j] >= tp:
+                            result = "WIN"
+                            exit_price = tp
+                            pnl_pct = tp_pct * 100
+                            break
+                        elif lows[j] <= sl:
+                            result = "LOSS"
+                            exit_price = sl
+                            pnl_pct = -sl_pct * 100
+                            break
+
+                    if result == "SIDEWAY":
+                        exit_price = closes[end - 1]
+                        rem_pct = (exit_price - entry_price) / entry_price
+                        pnl_pct = rem_pct * 100
+
+                    gross_pnl = pnl_pct
+                    net_pnl = round(gross_pnl - friction_pct, 3)
+                    final_result = "WIN" if net_pnl > 0 else "LOSS"
+
+                    trade_data = {
+                        "symbol": symbol,
+                        "type": "SIDEWAY_RANGE",
+                        "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                        "entry_price": round(entry_price, 6),
+                        "exit_price": round(exit_price, 6),
+                        "rsi": round(float(r), 2),
+                        "adx": round(float(adx_val), 2),
+                        "result": final_result,
+                        "gross_pnl_pct": round(gross_pnl, 3),
+                        "fee_pct": round(friction_pct, 3),
+                        "pnl_pct": net_pnl,
+                    }
+                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                    continue
+            else:
+                # Box Range cho BTC
+                sideway_adx_max = sw_cfg.get('adx_max', getattr(config, 'SIDEWAY_ADX_MAX', 20))
+                sideway_rsi_max = sw_cfg.get('rsi_max', getattr(config, 'SIDEWAY_RSI_MAX', 35))
+                sideway_bbw_min = sw_cfg.get('bbw_min', getattr(config, 'SIDEWAY_BBW_MIN', 3.0))
+
+                if adx_val < sideway_adx_max and (l <= bbl[i] * 1.002 or c <= bbl[i]) and r < sideway_rsi_max and bbw[i] >= sideway_bbw_min:
+                    is_reversal = (c >= o) or ((c - l) >= 0.35 * (h - l + 1e-8))
+                    if is_reversal:
+                        entry_price = c
+                        sl = entry_price - (1.2 * atr_val)
+                        tp = max(bbm[i], entry_price + 1.2 * atr_val)
+                        sl_pct = (entry_price - sl) / entry_price
+                        tp_pct = (tp - entry_price) / entry_price
+
+                        result = "SIDEWAY"
+                        pnl_pct = 0.0
+                        exit_price = entry_price
+                        end = min(i + 1 + 24, n)
+
+                        for j in range(i + 1, end):
+                            if highs[j] >= tp:
+                                result = "WIN"
+                                exit_price = tp
+                                pnl_pct = tp_pct * 100
+                                break
+                            elif lows[j] <= sl:
+                                result = "LOSS"
+                                exit_price = sl
+                                pnl_pct = -sl_pct * 100
+                                break
+
+                        if result == "SIDEWAY":
+                            exit_price = closes[end - 1]
+                            rem_pct = (exit_price - entry_price) / entry_price
+                            pnl_pct = rem_pct * 100
+
+                        gross_pnl = pnl_pct
+                        net_pnl = round(gross_pnl - friction_pct, 3)
+                        final_result = "WIN" if net_pnl > 0 else "LOSS"
+
+                        trade_data = {
+                            "symbol": symbol,
+                            "type": "SIDEWAY_RANGE",
+                            "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                            "entry_price": round(entry_price, 6),
+                            "exit_price": round(exit_price, 6),
+                            "rsi": round(float(r), 2),
+                            "adx": round(float(adx_val), 2),
+                            "result": final_result,
+                            "gross_pnl_pct": round(gross_pnl, 3),
+                            "fee_pct": round(friction_pct, 3),
+                            "pnl_pct": net_pnl,
+                        }
+                        trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                        continue
 
     return trades
 
