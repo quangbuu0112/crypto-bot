@@ -9,6 +9,10 @@ from paper_trader import open_paper_trade, check_and_update_paper_trades, is_sym
 from market_gatekeeper import check_market_health
 from telegram_commander import start_telegram_listener
 from portfolio_risk_engine import can_open_trade
+from exchange_reconciliation import (
+    kill_switch, crash_recovery_manager, reconciliation_engine,
+    GlobalTradingState, Severity, KillSwitchTrigger
+)
 
 # Persistent HTTP Session cho thông báo Telegram
 _alert_session = requests.Session()
@@ -46,10 +50,19 @@ def send_telegram_alert(message: str):
     except Exception as e:
         print(f"❌ Lỗi gửi Telegram: {e}")
 
+# Kết nối Global Kill Switch gửi cảnh báo qua Telegram
+kill_switch.set_telegram_callback(send_telegram_alert)
+
 def run_bot_cycle():
     print("\n" + "=" * 55)
     print(f"🔍 [{time.strftime('%Y-%m-%d %H:%M:%S')}] Bắt đầu chu kỳ quét mới (Binance & Bybit Độc lập)...")
     print("=" * 55)
+
+    # 🛡️ BƯỚC 0: KIỂM ĐỊNH GLOBAL KILL SWITCH & TRẠNG THÁI HỆ THỐNG
+    if not kill_switch.is_trading_allowed():
+        print(f"⛔ [GLOBAL KILL SWITCH ENGAGED]: Trạng thái hiện tại: {kill_switch.state.value}.")
+        print("   └─ Chặn mở toàn bộ lệnh mới (LONG / SHORT / SIDEWAY) để bảo vệ tài khoản.")
+        return
 
     # BƯỚC 1: BỘ LỌC VĨ MÔ TOÀN THỊ TRƯỜNG (MACRO GATEKEEPER)
     market_health = check_market_health()
@@ -309,7 +322,22 @@ def main():
     print(f"⏱️ Chu kỳ quét: Mỗi {config.SLEEP_INTERVAL_SECONDS // 60} phút.")
     print("==================================================")
 
-    send_telegram_alert("🚀 *Hệ thống Crypto Trading Bot vừa khởi động lại thành công! Đang quét thị trường 24/7.*")
+    # 🛡️ BƯỚC KHỞI ĐỘNG BẮT BUỘC: ĐỐI SOÁT TRẠNG THÁI VÀ PHỤC HỒI SỰ CỐ (STARTUP BARRIER)
+    print("🛡️ [STARTUP RECOVERY & EXCHANGE RECONCILIATION] Đang kiểm tra đối soát an toàn...")
+    rec_ok, rec_report = crash_recovery_manager.perform_startup_recovery(
+        local_trades_file="paper_trades.json"
+    )
+    if not rec_ok:
+        print("🚨 [STARTUP CRITICAL]: Startup Recovery THẤT BẠI! Hệ thống bị khóa giao dịch.")
+        send_telegram_alert(
+            "🚨 *STARTUP BARRIER REJECTED* 🚨\n\n"
+            "• *Trạng thái:* `TRADING_HALTED`\n"
+            "• *Nguyên nhân:* Phát hiện sai lệch trạng thái giữa Local và Exchange hoặc file state hỏng.\n"
+            "• *Hành động:* Đã khóa toàn bộ lệnh mở mới để bảo vệ an toàn vốn!"
+        )
+    else:
+        print("✅ [STARTUP RECOVERY]: Đối soát khởi động THÀNH CÔNG. Cho phép kích hoạt giao dịch.")
+        send_telegram_alert("🚀 *Hệ thống khởi động thành công! Đã vượt qua kiểm định an toàn đối soát sàn.*")
 
     # Kích hoạt luồng tương tác 2 chiều với Telegram
     start_telegram_listener(scan_callback=run_bot_cycle)

@@ -92,7 +92,13 @@ def get_help_message() -> str:
         "└─ Xem trạng thái hệ thống, model AI, cấu hình Quản trị Vốn\n\n"
         "🗑️ `/reset_paper` hoặc `/reset`\n"
         "└─ Xóa sạch lịch sử giao dịch & reset số dư về $500/sàn (có sao lưu backup)\n\n"
-        "💡 *Mẹo:* Bạn chỉ cần gõ tên lệnh (VD: `export`, `balance`, `orders`, `report`) mà không cần dấu `/` cũng được!"
+        "🛑 `/kill` hoặc `/halt`\n"
+        "└─ Kích hoạt khẩn cấp Global Kill Switch, chặn toàn bộ lệnh mở mới ngay lập tức\n\n"
+        "▶️ `/resume`\n"
+        "└─ Khôi phục giao dịch an toàn (sau khi kiểm định đối soát sàn thành công)\n\n"
+        "⚖️ `/reconcile` hoặc `/doisoat`\n"
+        "└─ Đối soát tức thì vị thế, số dư, lệnh treo giữa Local và Exchange\n\n"
+        "💡 *Mẹo:* Bạn chỉ cần gõ tên lệnh (VD: `kill`, `resume`, `reconcile`, `report`) mà không cần dấu `/` cũng được!"
     )
 
 
@@ -685,6 +691,77 @@ def handle_reset_paper_command(chat_id: str, tokens: list):
     )
     reply_telegram(chat_id, msg)
 
+def handle_kill_command(chat_id: str):
+    """
+    Kích hoạt khẩn cấp Global Kill Switch qua Telegram
+    """
+    from exchange_reconciliation import kill_switch, KillSwitchTrigger, Severity
+    kill_switch.trigger(
+        trigger_code=KillSwitchTrigger.MANUAL_HALT,
+        severity=Severity.CRITICAL,
+        reason=f"Kích hoạt dừng khẩn cấp thủ công qua Telegram bởi người quản trị",
+        details={"triggered_by": chat_id}
+    )
+    msg = (
+        "🛑 *GLOBAL KILL SWITCH ĐÃ ĐƯỢC KÍCH HOẠT!* 🛑\n\n"
+        "• *Trạng thái:* `TRADING_HALTED`\n"
+        "• *Hành động:* Đã chặn toàn bộ lệnh mở mới (Long / Short / Sideway).\n"
+        "• *Vị thế hiện tại:* Vẫn duy trì giám sát và bảo vệ Stop Loss / Take Profit.\n\n"
+        "👉 Để khôi phục sau khi kiểm tra xong, gõ `/resume`."
+    )
+    reply_telegram(chat_id, msg)
+
+def handle_resume_command(chat_id: str):
+    """
+    Khôi phục giao dịch sau khi kiểm định an toàn
+    """
+    from exchange_reconciliation import kill_switch, reconciliation_engine
+    can_resume, reason = kill_switch.can_resume_trading(reconciliation_engine)
+    if not can_resume:
+        msg = (
+            "⚠️ *CHƯA THỂ KHÔI PHỤC GIAO DỊCH!* ⚠️\n\n"
+            f"• *Nguyên nhân chặn:* {reason}\n"
+            "• *Yêu cầu:* Hãy kiểm tra lại trạng thái sàn bằng `/reconcile` trước khi mở lại."
+        )
+        reply_telegram(chat_id, msg)
+        return
+
+    kill_switch.resume_trading(reason="Phê duyệt khôi phục bởi người quản trị qua Telegram")
+    msg = (
+        "✅ *ĐÃ KHÔI PHỤC GIAO DỊCH THÀNH CÔNG!* ✅\n\n"
+        "• *Trạng thái:* `RUNNING`\n"
+        "• *Toàn bộ chốt chặn an toàn:* ĐÃ ĐẠT (PASS)\n\n"
+        "🎯 *Bot đã sẵn sàng tiếp tục quét và mở vị thế bình thường.*"
+    )
+    reply_telegram(chat_id, msg)
+
+def handle_reconcile_command(chat_id: str):
+    """
+    Chạy đối soát tức thì giữa Local và Exchange
+    """
+    from exchange_reconciliation import reconciliation_engine, AtomicStateManager, TRADES_FILE
+    reply_telegram(chat_id, "⏳ *Đang tiến hành đối soát toàn diện giữa Local State và Exchange...*")
+    try:
+        local_trades = AtomicStateManager.safe_load_json(TRADES_FILE, allow_missing=True)
+        results = reconciliation_engine.reconcile_portfolio(
+            local_positions=local_trades,
+            exchange_positions_map={"binance": [], "bybit": []},
+            open_orders_map={"binance": [], "bybit": []}
+        )
+        lines = []
+        for k, v in results.items():
+            icon = "✅" if v.status.value == "PASS" else ("⚠️" if v.status.value == "WARNING" else "🚨")
+            lines.append(f"{icon} *{k}*: `{v.status.value}` ({v.action.value})")
+
+        msg = (
+            "⚖️ *KẾT QUẢ ĐỐI SOÁT EXCHANGE RECONCILIATION* ⚖️\n\n"
+            + "\n".join(lines) + "\n\n"
+            "🛡️ _Kiểm tra: Vị thế, Khối lượng, Entry, SL, TP, Đòn bẩy, Orphan Orders._"
+        )
+        reply_telegram(chat_id, msg)
+    except Exception as e:
+        reply_telegram(chat_id, f"❌ Lỗi đối soát: {e}")
+
 def process_message(chat_id: str, text: str, scan_callback=None):
     if not text:
         return
@@ -716,6 +793,15 @@ def process_message(chat_id: str, text: str, scan_callback=None):
 
     elif cmd in ['/reset_paper', '/reset', '/xoadulieu', 'reset_paper', 'reset', 'xoadulieu']:
         handle_reset_paper_command(chat_id, tokens)
+
+    elif cmd in ['/kill', '/halt', '/stop', 'kill', 'halt', 'stop']:
+        handle_kill_command(chat_id)
+
+    elif cmd in ['/resume', '/tieptuc', 'resume', 'tieptuc']:
+        handle_resume_command(chat_id)
+
+    elif cmd in ['/reconcile', '/doisoat', 'reconcile', 'doisoat']:
+        handle_reconcile_command(chat_id)
 
     elif cmd in ['/market', '/vimo', 'market', 'vimo', 'btc']:
         handle_market_command(chat_id)

@@ -62,6 +62,13 @@ TP1_SHARE = 0.35                  # Tỷ trọng chốt ở TP1: 35%
 TP2_SHARE = 0.65                  # Tỷ trọng chốt ở TP2: 65%
 
 # ==============================================================================
+# 🛡️ CẤU HÌNH AN TOÀN ĐỐI SOÁT SÀN (EXCHANGE SAFETY & RECONCILIATION)
+# ==============================================================================
+REQUIRE_NATIVE_EXCHANGE_SL = False # Bắt buộc phải có lệnh native SL treo trên sàn khi mở vị thế
+CHECK_EXCHANGE_LEVERAGE = False    # Bắt buộc kiểm tra trùng khớp đòn bẩy sàn với cấu hình
+RECONCILIATION_INTERVAL_SEC = 300  # Chu kỳ đối soát định kỳ (5 phút)
+
+# ==============================================================================
 # 🚀 CẤU HÌNH GỒNG LÃI RUNNER NÂNG CAO: TRAILING STOP EMA20 & AI GEMINI AUDIT
 # ==============================================================================
 ENABLE_EMA20_TRAILING_RUNNER = True   # Bật dời Stop Loss bám theo đường EMA20 (4H) sau khi chạm TP1

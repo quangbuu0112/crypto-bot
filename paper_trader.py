@@ -8,6 +8,11 @@ import multi_exchange_trader
 import gemini_auditor
 import signal_engine
 
+from exchange_reconciliation import (
+    AtomicStateManager, CorruptedStateError, kill_switch,
+    KillSwitchTrigger, Severity, PositionLifecycleState
+)
+
 TRADES_FILE = "paper_trades.json"
 
 # Khởi tạo Singleton CCXT clients cho cả 2 sàn Binance & Bybit
@@ -29,17 +34,27 @@ def get_live_exchange_price(symbol: str, exchange_name: str = 'binance') -> floa
         return None
 
 def load_trades():
-    if not os.path.exists(TRADES_FILE):
-        return []
+    """
+    Nạp dữ liệu trades an toàn qua AtomicStateManager.
+    Nếu file bị hỏng hoặc rỗng bất thường -> Kích hoạt Kill Switch, cấm giao dịch.
+    """
     try:
-        with open(TRADES_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
+        return AtomicStateManager.safe_load_json(TRADES_FILE, allow_missing=True)
+    except CorruptedStateError as cse:
+        print(f"🚨 [CORRUPTED STATE GUARD]: {cse}")
+        kill_switch.trigger(
+            trigger_code=KillSwitchTrigger.CORRUPTED_LOCAL_STATE,
+            severity=Severity.CRITICAL,
+            reason=str(cse),
+            details={"file": TRADES_FILE}
+        )
         return []
 
 def save_trades(trades):
-    with open(TRADES_FILE, 'w', encoding='utf-8') as f:
-        json.dump(trades, f, ensure_ascii=False, indent=2)
+    """
+    Lưu dữ liệu trades nguyên tử (Atomic Write) chống hỏng file khi crash giữa chừng.
+    """
+    AtomicStateManager.atomic_save_json(TRADES_FILE, trades, backup=True)
 
 def reset_paper_trades() -> int:
     """
@@ -176,6 +191,12 @@ def open_paper_trade(symbol: str, entry_price: float, sl_pct: float = None, tp_p
     Mở một lệnh mua/bán khống mô phỏng mới theo chuẩn DUAL Regime và Position Sizing Động cho từng sàn (Binance / Bybit).
     """
     ex_name = (exchange_name or 'binance').lower().strip()
+
+    # 🛡️ GLOBAL KILL SWITCH CHECK (CHẶN TOÀN BỘ LỆNH MỞ MỚI NẾU HỆ THỐNG HALTED)
+    if not kill_switch.is_trading_allowed():
+        print(f"   └─ ⛔ [GLOBAL KILL SWITCH BLOCKED - {ex_name.upper()}]: Giao dịch đang bị tạm dừng ({kill_switch.state.value}).")
+        return None
+
     trades = load_trades()
 
     # Kiểm tra xem coin này đã có lệnh nào đang chạy trên sàn này chưa
