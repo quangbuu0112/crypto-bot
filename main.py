@@ -8,6 +8,7 @@ from gemini_auditor import audit_signal_with_gemini
 from paper_trader import open_paper_trade, check_and_update_paper_trades, is_symbol_in_cooldown
 from market_gatekeeper import check_market_health
 from telegram_commander import start_telegram_listener
+from portfolio_risk_engine import can_open_trade
 
 # Persistent HTTP Session cho thông báo Telegram
 _alert_session = requests.Session()
@@ -113,6 +114,17 @@ def run_bot_cycle():
 
             print(f"   ├─ Bước 2 (Trend 4H - {ex_name_upper}): [ĐẠT] {step2['detail']}")
             print(f"   ├─ Bước 3 (Kỹ thuật 1H - {ex_name_upper}): [ĐẠT] {step3['detail']}")
+
+            # Bước 3.5: Portfolio Risk Engine Validation (Kiểm định rủi ro danh mục tập trung)
+            risk_decision = can_open_trade(
+                signal=tech_signal,
+                portfolio_state=None
+            )
+            if not risk_decision.allowed:
+                print(f"   └─ 🛡️ [PORTFOLIO RISK REJECT - {ex_name_upper}]: [{risk_decision.reason_code}] {risk_decision.reason}")
+                continue
+
+            print(f"   ├─ Bước 3.5 (Portfolio Risk - {ex_name_upper}): [ĐẠT] Rủi ro lệnh {risk_decision.new_trade_risk_pct*100:.2f}% | Toàn danh mục: {risk_decision.projected_risk_pct*100:.2f}% (Trần: {risk_decision.limit_pct*100:.2f}%)")
 
             # Bước 4: Gemini AI Audit (độc lập cho sàn đó với mức giá thực của sàn đó)
             print(f"   ├─ Bước 4 (Gemini AI Audit - {strat_type} - {ex_name_upper}): Đang gửi thẩm định ({config.GEMINI_PRIMARY_MODEL})...")

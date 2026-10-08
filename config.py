@@ -34,6 +34,18 @@ MAX_POSITION_CAP_PCT = float(os.getenv("MAX_POSITION_CAP_PCT", 0.25)) # Khống 
 MIN_POSITION_AMOUNT_USDT = 10.0                                        # Mức vào lệnh tối thiểu sàn Binance
 ORDER_AMOUNT_USDT = float(os.getenv("ORDER_AMOUNT_USDT", 50.0))        # Số vốn cố định khi chuyển sang chế độ "FIXED"
 
+# ==============================================================================
+# 🛡️ CẤU HÌNH QUẢN TRỊ RỦI RO DANH MỤC (PORTFOLIO RISK ENGINE)
+# ==============================================================================
+MAX_RISK_PER_TRADE = float(os.getenv("MAX_RISK_PER_TRADE", RISK_PER_TRADE_PCT)) # 1.5% rủi ro tối đa / lệnh
+MAX_TOTAL_OPEN_RISK = float(os.getenv("MAX_TOTAL_OPEN_RISK", 0.040))            # 4.0% tổng rủi ro mở toàn danh mục
+MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", 3))                    # Tối đa 3 vị thế mở cùng lúc
+MAX_LONG_RISK = float(os.getenv("MAX_LONG_RISK", 0.030))                        # 3.0% rủi ro tối đa chiều LONG
+MAX_SHORT_RISK = float(os.getenv("MAX_SHORT_RISK", 0.030))                      # 3.0% rủi ro tối đa chiều SHORT
+MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", 0.030))                      # 3.0% mạch ngắt lỗ ngày (Daily Loss Guard)
+MAX_WEEKLY_LOSS = float(os.getenv("MAX_WEEKLY_LOSS", 0.060))                    # 6.0% mạch ngắt lỗ tuần (Weekly Loss Guard)
+MAX_CORRELATION_RISK = float(os.getenv("MAX_CORRELATION_RISK", 0.035))          # 3.5% rủi ro tương quan thị trường
+
 # Danh sách coin quét tín hiệu
 SYMBOLS = ['BTC/USDT', 'ETH/USDT', 'SOL/USDT', 'BNB/USDT', 'XRP/USDT']
 

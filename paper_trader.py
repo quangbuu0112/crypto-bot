@@ -239,6 +239,34 @@ def open_paper_trade(symbol: str, entry_price: float, sl_pct: float = None, tp_p
     sizing_info = config.calculate_position_size(current_bal, sl_decimal)
     position_size_usdt = sizing_info["position_size_usdt"]
 
+    # 🛡️ PORTFOLIO RISK ENGINE GATE CHECK (LỚP BẢO VỆ DANH MỤC TRƯỚC KHI MỞ VỊ THẾ)
+    try:
+        import portfolio_risk_engine
+        open_pos_on_ex = [t for t in trades if t.get('status') == 'OPEN' and t.get('exchange', 'binance').lower() == ex_name]
+        closed_pos_on_ex = [t for t in trades if t.get('status') != 'OPEN' and t.get('exchange', 'binance').lower() == ex_name]
+        portfolio_state = {
+            "equity": current_bal,
+            "open_positions": open_pos_on_ex,
+            "closed_trades": closed_pos_on_ex,
+        }
+        risk_dec = portfolio_risk_engine.can_open_trade(
+            signal={
+                "symbol": symbol,
+                "side": trade_side,
+                "strategy_type": strategy_type,
+                "entry_price": actual_entry_price,
+                "stop_loss": calculated_sl,
+                "position_size_usdt": position_size_usdt,
+                "exchange": ex_name,
+            },
+            portfolio_state=portfolio_state
+        )
+        if not risk_dec.allowed:
+            print(f"   └─ ⛔ [PORTFOLIO RISK REJECT - {ex_name.upper()}]: [{risk_dec.reason_code}] {risk_dec.reason}")
+            return None
+    except Exception as e:
+        print(f"   └─ ⚠️ [Risk Engine Warning]: {e}")
+
     trade_id = f"{ex_name.upper()}_{symbol.replace('/', '_')}_{int(time.time())}"
     opened_at = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
 
