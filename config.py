@@ -64,8 +64,9 @@ TP2_SHARE = 0.65                  # Tỷ trọng chốt ở TP2: 65%
 # ==============================================================================
 # 🛡️ CẤU HÌNH AN TOÀN ĐỐI SOÁT SÀN (EXCHANGE SAFETY & RECONCILIATION)
 # ==============================================================================
-REQUIRE_NATIVE_EXCHANGE_SL = False # Bắt buộc phải có lệnh native SL treo trên sàn khi mở vị thế
-CHECK_EXCHANGE_LEVERAGE = False    # Bắt buộc kiểm tra trùng khớp đòn bẩy sàn với cấu hình
+REQUIRE_NATIVE_EXCHANGE_SL = True  # Bắt buộc phải có lệnh native SL treo trên sàn khi mở vị thế
+REQUIRE_NATIVE_EXCHANGE_TP = True  # Bắt buộc phải có lệnh native TP treo trên sàn khi mở vị thế
+CHECK_EXCHANGE_LEVERAGE = True     # Bắt buộc kiểm tra trùng khớp đòn bẩy sàn với cấu hình
 RECONCILIATION_INTERVAL_SEC = 300  # Chu kỳ đối soát định kỳ (5 phút)
 
 # ==============================================================================
@@ -237,3 +238,13 @@ def calculate_position_size(account_balance: float, sl_pct: float) -> dict:
         "risk_pct": round(actual_risk_pct, 2),
         "is_capped": is_capped
     }
+
+
+# ==============================================================================
+# 🌐 CẤU HÌNH MÔI TRƯỜNG THỰC THI (EXECUTION ENVIRONMENT & MODE ISOLATION)
+# ==============================================================================
+ENABLE_LIVE_TRADING = os.getenv("ENABLE_LIVE_TRADING", "false").lower() == "true"
+BINANCE_LIVE_API_KEY = os.getenv("BINANCE_LIVE_API_KEY", "")
+BINANCE_LIVE_SECRET = os.getenv("BINANCE_LIVE_SECRET", "")
+BYBIT_LIVE_API_KEY = os.getenv("BYBIT_LIVE_API_KEY", "")
+BYBIT_LIVE_SECRET = os.getenv("BYBIT_LIVE_SECRET", "")

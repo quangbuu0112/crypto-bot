@@ -58,6 +58,7 @@ class RiskDecision:
     """
     Object kết quả thẩm định rủi ro có cấu trúc rõ ràng.
     Hỗ trợ cả truy cập thuộc tính (.allowed) lẫn dictionary (['allowed']).
+    Đảm bảo nguyên tắc Fail-Closed: ERROR / UNKNOWN luôn cư xử như REJECT.
     """
     def __init__(
         self,
@@ -70,18 +71,22 @@ class RiskDecision:
         limit_pct: float = 0.0,
         metrics: Optional[Dict[str, Any]] = None
     ):
-        self.allowed = bool(allowed)
+        metrics_dict = metrics or {}
+        self.is_error = bool(metrics_dict.get("is_error", False) or reason_code in ("RISK_ENGINE_EXCEPTION", "INVALID_PORTFOLIO_STATE"))
+        # Fail-closed: Nếu là lỗi, tuyệt đối không được phép allowed=True
+        self.allowed = False if self.is_error else bool(allowed)
         self.reason_code = str(reason_code)
         self.reason = str(reason)
         self.current_risk_pct = round(float(current_risk_pct), 5)
         self.new_trade_risk_pct = round(float(new_trade_risk_pct), 5)
         self.projected_risk_pct = round(float(projected_risk_pct), 5)
         self.limit_pct = round(float(limit_pct), 5)
-        self.metrics = metrics or {}
+        self.metrics = metrics_dict
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "allowed": self.allowed,
+            "is_error": self.is_error,
             "reason_code": self.reason_code,
             "reason": self.reason,
             "current_risk_pct": self.current_risk_pct,
@@ -101,8 +106,147 @@ class RiskDecision:
         return self.to_dict().get(item, default)
 
     def __repr__(self) -> str:
-        status = "ALLOW" if self.allowed else f"REJECT ({self.reason_code})"
+        if self.is_error:
+            status = f"ERROR ({self.reason_code})"
+        elif self.allowed:
+            status = "ALLOW"
+        else:
+            status = f"REJECT ({self.reason_code})"
         return f"<RiskDecision {status}: {self.reason}>"
+
+
+# Global Telegram Alert Callback cho Risk Engine
+_telegram_alert_callback = None
+
+def set_telegram_alert_callback(callback):
+    """Đăng ký callback gửi cảnh báo Telegram khi có lỗi nghiêm trọng tại Risk Engine"""
+    global _telegram_alert_callback
+    _telegram_alert_callback = callback
+
+
+class GlobalPortfolioState:
+    """
+    Canonical Cross-Exchange Portfolio State representation.
+    Tập hợp trạng thái danh mục toàn cục bao gồm:
+      - equity: Tổng vốn toàn bộ các sàn (Binance + Bybit)
+      - open_positions: Toàn bộ vị thế mở trên MỌI sàn
+      - closed_trades: Toàn bộ lịch sử lệnh đã đóng trên MỌI sàn
+      - exchange_balances: Số dư chi tiết từng sàn
+      - daily_loss_pct, weekly_loss_pct
+    """
+    def __init__(
+        self,
+        equity: float,
+        open_positions: List[Dict[str, Any]],
+        closed_trades: Optional[List[Dict[str, Any]]] = None,
+        exchange_balances: Optional[Dict[str, float]] = None,
+        daily_loss_pct: Optional[float] = None,
+        weekly_loss_pct: Optional[float] = None
+    ):
+        self.equity = float(equity)
+        self.open_positions = open_positions or []
+        self.closed_trades = closed_trades or []
+        self.exchange_balances = exchange_balances or {}
+        self.daily_loss_pct = daily_loss_pct
+        self.weekly_loss_pct = weekly_loss_pct
+
+    def to_dict(self) -> Dict[str, Any]:
+        d = {
+            "equity": self.equity,
+            "account_balance": self.equity,
+            "open_positions": self.open_positions,
+            "closed_trades": self.closed_trades,
+            "exchange_balances": self.exchange_balances,
+        }
+        if self.daily_loss_pct is not None:
+            d["daily_loss_pct"] = self.daily_loss_pct
+        if self.weekly_loss_pct is not None:
+            d["weekly_loss_pct"] = self.weekly_loss_pct
+        return d
+
+    def __getitem__(self, item: str) -> Any:
+        return self.to_dict().get(item)
+
+    def __contains__(self, item: str) -> bool:
+        return item in self.to_dict()
+
+    def get(self, item: str, default: Any = None) -> Any:
+        return self.to_dict().get(item, default)
+
+
+try:
+    from exchange_reconciliation import kill_switch
+except ImportError:
+    kill_switch = None
+
+
+def build_global_portfolio_state(
+    active_exchanges: Optional[List[str]] = None,
+    trades: Optional[List[Dict[str, Any]]] = None,
+    exchange_balances: Optional[Dict[str, float]] = None,
+    total_equity: Optional[float] = None,
+    exchanges_data: Optional[Dict[str, Dict[str, Any]]] = None
+) -> GlobalPortfolioState:
+    """
+    Xây dựng Canonical GlobalPortfolioState tập hợp:
+      - Tổng vốn toàn bộ các sàn (Binance + Bybit)
+      - Toàn bộ vị thế đang mở trên TẤT CẢ các sàn (không lọc sàn riêng lẻ)
+      - Toàn bộ lịch sử lệnh đã đóng trên TẤT CẢ các sàn
+    """
+    if exchanges_data:
+        if trades is None:
+            trades = []
+            for ex, data in exchanges_data.items():
+                for pos in data.get("open_positions", []):
+                    pos_copy = dict(pos)
+                    pos_copy.setdefault("exchange", ex)
+                    pos_copy.setdefault("status", "OPEN")
+                    trades.append(pos_copy)
+        if exchange_balances is None:
+            exchange_balances = {ex: float(data.get("equity", 0.0)) for ex, data in exchanges_data.items() if "equity" in data}
+        if total_equity is None and exchange_balances:
+            total_equity = sum(exchange_balances.values())
+
+    if active_exchanges is None:
+        active_exchanges = getattr(config, 'PAPER_EXCHANGES', ['binance', 'bybit'])
+
+    if trades is None:
+        try:
+            import paper_trader
+            trades = paper_trader.load_trades()
+        except Exception:
+            trades = []
+
+    balances = {}
+    if exchange_balances:
+        balances = {k.lower(): float(v) for k, v in exchange_balances.items()}
+        computed_equity = sum(balances.values())
+    elif total_equity is not None:
+        computed_equity = float(total_equity)
+        balances = {ex.lower(): computed_equity / len(active_exchanges) for ex in active_exchanges}
+    else:
+        try:
+            import paper_trader
+            raw_bal = paper_trader.get_current_paper_balance()
+            if isinstance(raw_bal, dict):
+                balances = {ex.lower(): float(raw_bal.get(ex, 500.0)) for ex in active_exchanges}
+                computed_equity = float(raw_bal.get('total', sum(balances.values())))
+            else:
+                computed_equity = float(raw_bal or 1000.0)
+                balances = {ex.lower(): computed_equity / len(active_exchanges) for ex in active_exchanges}
+        except Exception:
+            computed_equity = 1000.0
+            balances = {ex.lower(): 500.0 for ex in active_exchanges}
+
+    all_open = [t for t in trades if t.get('status') == 'OPEN']
+    all_closed = [t for t in trades if t.get('status') != 'OPEN']
+
+    return GlobalPortfolioState(
+        equity=computed_equity,
+        open_positions=all_open,
+        closed_trades=all_closed,
+        exchange_balances=balances
+    )
 
 
 # ==============================================================================
@@ -641,306 +785,344 @@ def check_weekly_loss_limit(
     }
 
 
+_telegram_alert_callback = None
+
+def set_telegram_callback(callback):
+    """Đăng ký callback cảnh báo qua Telegram cho Risk Engine"""
+    global _telegram_alert_callback
+    _telegram_alert_callback = callback
+
+
+def _notify_risk_failure(reason: str):
+    """Gửi cảnh báo khẩn cấp khi Risk Engine gặp lỗi nghiêm trọng"""
+    msg = f"🚨 RISK ENGINE FAILURE\nNew orders blocked\nReason: {reason}"
+    logger.error(msg)
+    if _telegram_alert_callback:
+        try:
+            _telegram_alert_callback(msg)
+        except Exception as cb_err:
+            logger.error(f"Failed to send telegram risk alert: {cb_err}")
+    if kill_switch and getattr(kill_switch, "telegram_alert_callback", None):
+        try:
+            kill_switch.telegram_alert_callback(msg)
+        except Exception:
+            pass
+
+
 # ==============================================================================
 # 5. PRE-TRADE RISK GATE (GATEKEEPER TRƯỚC MỌI LỆNH)
 # ==============================================================================
 def can_open_trade(
     signal: Dict[str, Any],
-    portfolio_state: Optional[Dict[str, Any]] = None
+    global_portfolio_state: Optional[Union[Dict[str, Any], GlobalPortfolioState]] = None,
+    portfolio_state: Optional[Union[Dict[str, Any], GlobalPortfolioState]] = None
 ) -> RiskDecision:
     """
     API Pre-Trade Risk Gate:
-      Thẩm định toàn diện trước khi mở bất kỳ vị thế nào.
+      Thẩm định toàn diện trước khi mở bất kỳ vị thế nào trên danh mục TOÀN CỤC (Cross-Exchange).
       Signal -> Trade Risk Calculation -> Portfolio Validation -> ALLOW / REJECT.
 
     Nguyên tắc vàng:
       UNKNOWN RISK = DO NOT TRADE (Fail-Safe tuyệt đối).
+      Mọi ngoại lệ (Exception) hay trạng thái rủi ro không xác định đều dẫn tới REJECT.
 
     Kiểm tra tối thiểu:
       1. Fail-safe (Equity hợp lệ, Stop hợp lệ, Không NaN, Dữ liệu không lỗi)
-      2. Daily Loss Limit (MAX_DAILY_LOSS)
-      3. Weekly Loss Limit (MAX_WEEKLY_LOSS)
-      4. Max Open Positions (MAX_OPEN_POSITIONS)
+      2. Daily Loss Limit (MAX_DAILY_LOSS) cross-exchange
+      3. Weekly Loss Limit (MAX_WEEKLY_LOSS) cross-exchange
+      4. Max Open Positions (MAX_OPEN_POSITIONS) cross-exchange
       5. Single Trade Risk (MAX_RISK_PER_TRADE)
-      6. Total Portfolio Risk (MAX_TOTAL_OPEN_RISK)
-      7. Long / Short Directional Exposure (MAX_LONG_RISK / MAX_SHORT_RISK)
-      8. Correlation-Adjusted Risk (MAX_CORRELATION_RISK)
+      6. Total Portfolio Risk (MAX_TOTAL_OPEN_RISK) cross-exchange
+      7. Long / Short Directional Exposure (MAX_LONG_RISK / MAX_SHORT_RISK) cross-exchange
+      8. Correlation-Adjusted Risk (MAX_CORRELATION_RISK) cross-exchange
     """
     ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    # --------------------------------------------------------------------------
-    # BƯỚC 1: FAIL-SAFE KIỂM TRA TÍNH TOÀN VẸN CỦA DỮ LIỆU VỐN & THỊ TRƯỜNG
-    # --------------------------------------------------------------------------
-    if portfolio_state is None:
-        try:
-            import paper_trader
-            ex_name = signal.get('exchange', 'binance')
-            bal = paper_trader.get_current_paper_balance(ex_name)
-            trades = paper_trader.load_trades()
-            open_pos = [t for t in trades if t.get('status') == 'OPEN' and t.get('exchange', 'binance').lower() == str(ex_name).lower()]
-            closed_pos = [t for t in trades if t.get('status') != 'OPEN' and t.get('exchange', 'binance').lower() == str(ex_name).lower()]
-            portfolio_state = {
-                "equity": float(bal if isinstance(bal, (int, float)) else 500.0),
-                "open_positions": open_pos,
-                "closed_trades": closed_pos,
-            }
-        except Exception as e:
+    try:
+        # Hỗ trợ cả 2 tên tham số: global_portfolio_state hoặc portfolio_state
+        state = global_portfolio_state if global_portfolio_state is not None else portfolio_state
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 1: FAIL-SAFE KIỂM TRA TÍNH TOÀN VẸN CỦA DỮ LIỆU VỐN & THỊ TRƯỜNG
+        # --------------------------------------------------------------------------
+        if state is None:
+            try:
+                state = build_global_portfolio_state()
+            except Exception as e:
+                decision = RiskDecision(
+                    allowed=False,
+                    reason_code="INVALID_PORTFOLIO_STATE",
+                    reason=f"Failed to build global portfolio state: {e}. UNKNOWN RISK = DO NOT TRADE.",
+                    metrics={"is_error": True, "error": str(e)}
+                )
+                _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+                _notify_risk_failure(decision.reason)
+                return decision
+
+        if not isinstance(state, (dict, GlobalPortfolioState)):
             decision = RiskDecision(
                 allowed=False,
                 reason_code="INVALID_PORTFOLIO_STATE",
-                reason=f"Failed to resolve portfolio state: {e}. UNKNOWN RISK = DO NOT TRADE.",
+                reason="Portfolio state is corrupted or not a dict/GlobalPortfolioState. UNKNOWN RISK = DO NOT TRADE.",
+                metrics={"is_error": True}
+            )
+            _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+            _notify_risk_failure(decision.reason)
+            return decision
+
+        equity = state.get('equity')
+        if equity is None:
+            equity = state.get('account_balance')
+
+        if equity is None or not isinstance(equity, (int, float)) or math.isnan(equity) or math.isinf(equity) or equity <= 0:
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="INVALID_PORTFOLIO_STATE",
+                reason=f"Account equity is missing or non-positive ({equity}). UNKNOWN RISK = DO NOT TRADE.",
+                metrics={"is_error": True}
+            )
+            _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+            _notify_risk_failure(decision.reason)
+            return decision
+
+        equity = float(equity)
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 2: TÍNH TOÁN RỦI RO LỆNH MỚI (TRADE RISK CALCULATION)
+        # --------------------------------------------------------------------------
+        entry_p = signal.get('entry_price')
+        stop_p = signal.get('stop_loss')
+        side = str(signal.get('side', 'LONG')).upper()
+        if signal.get('strategy_type') == 'FUTURES_SHORT':
+            side = 'SHORT'
+
+        qty = signal.get('quantity')
+        pos_usd = signal.get('position_size_usdt', signal.get('position_size_usd'))
+
+        # Nếu chưa có position_size_usd hay qty, tự động tính bằng config.calculate_position_size
+        if (qty is None or qty <= 0) and (pos_usd is None or pos_usd <= 0):
+            if entry_p and stop_p and entry_p > 0:
+                sl_pct = abs(entry_p - stop_p) / entry_p
+                sizing_res = config.calculate_position_size(equity, sl_pct)
+                pos_usd = sizing_res.get('position_size_usdt', 50.0)
+
+        trade_risk = calculate_trade_risk(
+            entry_price=entry_p,
+            stop_price=stop_p,
+            quantity=qty,
+            position_size_usd=pos_usd,
+            account_equity=equity,
+            side=side,
+            leverage=signal.get('leverage', 1.0),
+            contract_size=signal.get('contract_size', 1.0)
+        )
+
+        if not trade_risk.get('valid'):
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="INVALID_TRADE_PARAMS",
+                reason=f"Trade risk calculation invalid: {trade_risk.get('error')}. UNKNOWN RISK = DO NOT TRADE.",
+                limit_pct=float(getattr(config, 'MAX_RISK_PER_TRADE', 0.015))
             )
             _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
             return decision
 
-    if not isinstance(portfolio_state, dict):
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="INVALID_PORTFOLIO_STATE",
-            reason="Portfolio state is corrupted or not a dict. UNKNOWN RISK = DO NOT TRADE.",
+        new_trade_risk_pct = trade_risk['trade_risk_pct']
+        new_trade_risk_usd = trade_risk['trade_risk_usd']
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 3: KIỂM TRA MẠCH NGẮT THUA LỖ NGÀY & TUẦN (DAILY / WEEKLY LOSS GUARDS)
+        # --------------------------------------------------------------------------
+        daily_check = check_daily_loss_limit(state)
+        if daily_check.get('breached'):
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="DAILY_LOSS_LIMIT_EXCEEDED",
+                reason=f"Daily loss ({daily_check['daily_loss_pct']*100:.2f}%) reached circuit breaker limit ({daily_check['limit_pct']*100:.2f}%). NO NEW POSITIONS.",
+                current_risk_pct=daily_check['daily_loss_pct'],
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=daily_check['daily_loss_pct'],
+                limit_pct=daily_check['limit_pct'],
+                metrics={"daily_loss_usd": daily_check['daily_loss_usd']}
+            )
+            _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+            return decision
+
+        weekly_check = check_weekly_loss_limit(state)
+        if weekly_check.get('breached'):
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="WEEKLY_LOSS_LIMIT_EXCEEDED",
+                reason=f"Weekly loss ({weekly_check['weekly_loss_pct']*100:.2f}%) reached circuit breaker limit ({weekly_check['limit_pct']*100:.2f}%). NO NEW POSITIONS.",
+                current_risk_pct=weekly_check['weekly_loss_pct'],
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=weekly_check['weekly_loss_pct'],
+                limit_pct=weekly_check['limit_pct'],
+                metrics={"weekly_loss_usd": weekly_check['weekly_loss_usd']}
+            )
+            _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+            return decision
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 4: TÍNH TOÁN NHIỆT LƯỢNG DANH MỤC HIỆN TẠI (PORTFOLIO HEAT)
+        # --------------------------------------------------------------------------
+        heat = get_portfolio_heat(state)
+        current_total_risk = heat['total_open_risk_pct']
+        current_long_risk = heat['long_risk_pct']
+        current_short_risk = heat['short_risk_pct']
+        current_positions = heat['open_positions']
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 5: KIỂM TRA SỐ LƯỢNG VỊ THẾ TỐI ĐA (MAX OPEN POSITIONS)
+        # --------------------------------------------------------------------------
+        max_positions_limit = int(getattr(config, 'MAX_OPEN_POSITIONS', 3))
+        if current_positions >= max_positions_limit:
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="MAX_POSITIONS_REACHED",
+                reason=f"Open positions count ({current_positions}) reached configured maximum ({max_positions_limit}).",
+                current_risk_pct=current_total_risk,
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=current_total_risk + new_trade_risk_pct,
+                limit_pct=float(max_positions_limit),
+                metrics={"open_positions": current_positions, "max_positions": max_positions_limit}
+            )
+            _log_risk_decision(ts_now, signal, decision, current_total_risk, current_total_risk + new_trade_risk_pct)
+            return decision
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 6: KIỂM TRA RỦI RO ĐƠN LỆNH (SINGLE TRADE RISK <= MAX_RISK_PER_TRADE)
+        # --------------------------------------------------------------------------
+        max_single_risk = float(getattr(config, 'MAX_RISK_PER_TRADE', 0.015))
+        if new_trade_risk_pct > max_single_risk + 1e-6:
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="MAX_RISK_PER_TRADE_EXCEEDED",
+                reason=f"Trade risk ({new_trade_risk_pct*100:.2f}%) exceeds single-trade maximum limit ({max_single_risk*100:.2f}%).",
+                current_risk_pct=current_total_risk,
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=current_total_risk + new_trade_risk_pct,
+                limit_pct=max_single_risk,
+                metrics={"trade_risk_usd": new_trade_risk_usd}
+            )
+            _log_risk_decision(ts_now, signal, decision, current_total_risk, current_total_risk + new_trade_risk_pct)
+            return decision
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 7: KIỂM TRA TỔNG RỦI RO DANH MỤC (TOTAL OPEN RISK <= MAX_TOTAL_OPEN_RISK)
+        # --------------------------------------------------------------------------
+        max_total_risk = float(getattr(config, 'MAX_TOTAL_OPEN_RISK', 0.040))
+        projected_total_risk = current_total_risk + new_trade_risk_pct
+        if projected_total_risk > max_total_risk + 1e-6:
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="MAX_TOTAL_OPEN_RISK_EXCEEDED",
+                reason=f"Projected portfolio risk ({projected_total_risk*100:.2f}%) exceeds maximum limit ({max_total_risk*100:.2f}%).",
+                current_risk_pct=current_total_risk,
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=projected_total_risk,
+                limit_pct=max_total_risk,
+                metrics={"heat": heat}
+            )
+            _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
+            return decision
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 8: KIỂM TRA RỦI RO THEO CHIỀU (LONG RISK / SHORT RISK LIMITS)
+        # --------------------------------------------------------------------------
+        if side in ('SHORT', 'SELL'):
+            max_short_risk = float(getattr(config, 'MAX_SHORT_RISK', 0.030))
+            projected_short = current_short_risk + new_trade_risk_pct
+            if projected_short > max_short_risk + 1e-6:
+                decision = RiskDecision(
+                    allowed=False,
+                    reason_code="MAX_SHORT_RISK_EXCEEDED",
+                    reason=f"Projected Short exposure risk ({projected_short*100:.2f}%) exceeds maximum short limit ({max_short_risk*100:.2f}%).",
+                    current_risk_pct=current_short_risk,
+                    new_trade_risk_pct=new_trade_risk_pct,
+                    projected_risk_pct=projected_short,
+                    limit_pct=max_short_risk,
+                    metrics={"current_short_risk_pct": current_short_risk}
+                )
+                _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
+                return decision
+        else:
+            max_long_risk = float(getattr(config, 'MAX_LONG_RISK', 0.030))
+            projected_long = current_long_risk + new_trade_risk_pct
+            if projected_long > max_long_risk + 1e-6:
+                decision = RiskDecision(
+                    allowed=False,
+                    reason_code="MAX_LONG_RISK_EXCEEDED",
+                    reason=f"Projected Long exposure risk ({projected_long*100:.2f}%) exceeds maximum long limit ({max_long_risk*100:.2f}%).",
+                    current_risk_pct=current_long_risk,
+                    new_trade_risk_pct=new_trade_risk_pct,
+                    projected_risk_pct=projected_long,
+                    limit_pct=max_long_risk,
+                    metrics={"current_long_risk_pct": current_long_risk}
+                )
+                _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
+                return decision
+
+        # --------------------------------------------------------------------------
+        # BƯỚC 9: KIỂM TRA RỦI RO TƯƠNG QUAN (CORRELATION-ADJUSTED RISK)
+        # --------------------------------------------------------------------------
+        max_corr_risk = float(getattr(config, 'MAX_CORRELATION_RISK', 0.035))
+        corr_info = get_correlation_adjusted_risk(
+            open_positions=state.get('open_positions', []),
+            new_trade={
+                "symbol": signal.get('symbol', 'BTC/USDT'),
+                "side": side,
+                "trade_risk_usd": new_trade_risk_usd,
+            },
+            account_equity=equity
         )
-        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
-        return decision
+        corr_risk_pct = corr_info['correlation_risk_pct']
+        if corr_risk_pct > max_corr_risk + 1e-6:
+            decision = RiskDecision(
+                allowed=False,
+                reason_code="CORRELATION_LIMIT_EXCEEDED",
+                reason=f"Correlation-adjusted portfolio risk ({corr_risk_pct*100:.2f}%) exceeds limit ({max_corr_risk*100:.2f}%).",
+                current_risk_pct=current_total_risk,
+                new_trade_risk_pct=new_trade_risk_pct,
+                projected_risk_pct=corr_risk_pct,
+                limit_pct=max_corr_risk,
+                metrics={"correlation_info": corr_info}
+            )
+            _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
+            return decision
 
-    equity = portfolio_state.get('equity')
-    if equity is None:
-        equity = portfolio_state.get('account_balance')
-
-    if equity is None or not isinstance(equity, (int, float)) or math.isnan(equity) or math.isinf(equity) or equity <= 0:
+        # --------------------------------------------------------------------------
+        # BƯỚC 10: TẤT CẢ LỚP BẢO VỆ ĐỀU ĐẠT -> DUYỆT LỆNH (ALLOW)
+        # --------------------------------------------------------------------------
         decision = RiskDecision(
-            allowed=False,
-            reason_code="INVALID_PORTFOLIO_STATE",
-            reason=f"Account equity is missing or non-positive ({equity}). UNKNOWN RISK = DO NOT TRADE.",
-        )
-        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
-        return decision
-
-    equity = float(equity)
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 2: TÍNH TOÁN RỦI RO LỆNH MỚI (TRADE RISK CALCULATION)
-    # --------------------------------------------------------------------------
-    entry_p = signal.get('entry_price')
-    stop_p = signal.get('stop_loss')
-    side = str(signal.get('side', 'LONG')).upper()
-    if signal.get('strategy_type') == 'FUTURES_SHORT':
-        side = 'SHORT'
-
-    qty = signal.get('quantity')
-    pos_usd = signal.get('position_size_usdt', signal.get('position_size_usd'))
-
-    # Nếu chưa có position_size_usd hay qty, tự động tính bằng config.calculate_position_size
-    if (qty is None or qty <= 0) and (pos_usd is None or pos_usd <= 0):
-        if entry_p and stop_p and entry_p > 0:
-            sl_pct = abs(entry_p - stop_p) / entry_p
-            sizing_res = config.calculate_position_size(equity, sl_pct)
-            pos_usd = sizing_res.get('position_size_usdt', 50.0)
-
-    trade_risk = calculate_trade_risk(
-        entry_price=entry_p,
-        stop_price=stop_p,
-        quantity=qty,
-        position_size_usd=pos_usd,
-        account_equity=equity,
-        side=side,
-        leverage=signal.get('leverage', 1.0),
-        contract_size=signal.get('contract_size', 1.0)
-    )
-
-    if not trade_risk.get('valid'):
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="INVALID_TRADE_PARAMS",
-            reason=f"Trade risk calculation invalid: {trade_risk.get('error')}. UNKNOWN RISK = DO NOT TRADE.",
-            limit_pct=float(getattr(config, 'MAX_RISK_PER_TRADE', 0.015))
-        )
-        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
-        return decision
-
-    new_trade_risk_pct = trade_risk['trade_risk_pct']
-    new_trade_risk_usd = trade_risk['trade_risk_usd']
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 3: KIỂM TRA MẠCH NGẮT THUA LỖ NGÀY & TUẦN (DAILY / WEEKLY LOSS GUARDS)
-    # --------------------------------------------------------------------------
-    daily_check = check_daily_loss_limit(portfolio_state)
-    if daily_check.get('breached'):
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="DAILY_LOSS_LIMIT_EXCEEDED",
-            reason=f"Daily loss ({daily_check['daily_loss_pct']*100:.2f}%) reached circuit breaker limit ({daily_check['limit_pct']*100:.2f}%). NO NEW POSITIONS.",
-            current_risk_pct=daily_check['daily_loss_pct'],
-            new_trade_risk_pct=new_trade_risk_pct,
-            projected_risk_pct=daily_check['daily_loss_pct'],
-            limit_pct=daily_check['limit_pct'],
-            metrics={"daily_loss_usd": daily_check['daily_loss_usd']}
-        )
-        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
-        return decision
-
-    weekly_check = check_weekly_loss_limit(portfolio_state)
-    if weekly_check.get('breached'):
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="WEEKLY_LOSS_LIMIT_EXCEEDED",
-            reason=f"Weekly loss ({weekly_check['weekly_loss_pct']*100:.2f}%) reached circuit breaker limit ({weekly_check['limit_pct']*100:.2f}%). NO NEW POSITIONS.",
-            current_risk_pct=weekly_check['weekly_loss_pct'],
-            new_trade_risk_pct=new_trade_risk_pct,
-            projected_risk_pct=weekly_check['weekly_loss_pct'],
-            limit_pct=weekly_check['limit_pct'],
-            metrics={"weekly_loss_usd": weekly_check['weekly_loss_usd']}
-        )
-        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
-        return decision
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 4: TÍNH TOÁN NHIỆT LƯỢNG DANH MỤC HIỆN TẠI (PORTFOLIO HEAT)
-    # --------------------------------------------------------------------------
-    heat = get_portfolio_heat(portfolio_state)
-    current_total_risk = heat['total_open_risk_pct']
-    current_long_risk = heat['long_risk_pct']
-    current_short_risk = heat['short_risk_pct']
-    current_positions = heat['open_positions']
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 5: KIỂM TRA SỐ LƯỢNG VỊ THẾ TỐI ĐA (MAX OPEN POSITIONS)
-    # --------------------------------------------------------------------------
-    max_positions_limit = int(getattr(config, 'MAX_OPEN_POSITIONS', 3))
-    if current_positions >= max_positions_limit:
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="MAX_POSITIONS_REACHED",
-            reason=f"Open positions count ({current_positions}) reached configured maximum ({max_positions_limit}).",
-            current_risk_pct=current_total_risk,
-            new_trade_risk_pct=new_trade_risk_pct,
-            projected_risk_pct=current_total_risk + new_trade_risk_pct,
-            limit_pct=float(max_positions_limit),
-            metrics={"open_positions": current_positions, "max_positions": max_positions_limit}
-        )
-        _log_risk_decision(ts_now, signal, decision, current_total_risk, current_total_risk + new_trade_risk_pct)
-        return decision
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 6: KIỂM TRA RỦI RO ĐƠN LỆNH (SINGLE TRADE RISK <= MAX_RISK_PER_TRADE)
-    # --------------------------------------------------------------------------
-    max_single_risk = float(getattr(config, 'MAX_RISK_PER_TRADE', 0.015))
-    if new_trade_risk_pct > max_single_risk + 1e-6:
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="MAX_RISK_PER_TRADE_EXCEEDED",
-            reason=f"Trade risk ({new_trade_risk_pct*100:.2f}%) exceeds single-trade maximum limit ({max_single_risk*100:.2f}%).",
-            current_risk_pct=current_total_risk,
-            new_trade_risk_pct=new_trade_risk_pct,
-            projected_risk_pct=current_total_risk + new_trade_risk_pct,
-            limit_pct=max_single_risk,
-            metrics={"trade_risk_usd": new_trade_risk_usd}
-        )
-        _log_risk_decision(ts_now, signal, decision, current_total_risk, current_total_risk + new_trade_risk_pct)
-        return decision
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 7: KIỂM TRA TỔNG RỦI RO DANH MỤC (TOTAL OPEN RISK <= MAX_TOTAL_OPEN_RISK)
-    # --------------------------------------------------------------------------
-    max_total_risk = float(getattr(config, 'MAX_TOTAL_OPEN_RISK', 0.040))
-    projected_total_risk = current_total_risk + new_trade_risk_pct
-    if projected_total_risk > max_total_risk + 1e-6:
-        decision = RiskDecision(
-            allowed=False,
-            reason_code="MAX_TOTAL_OPEN_RISK_EXCEEDED",
-            reason=f"Projected portfolio risk ({projected_total_risk*100:.2f}%) exceeds maximum limit ({max_total_risk*100:.2f}%).",
+            allowed=True,
+            reason_code="ALLOWED",
+            reason="All portfolio risk constraints and exposure limits satisfied.",
             current_risk_pct=current_total_risk,
             new_trade_risk_pct=new_trade_risk_pct,
             projected_risk_pct=projected_total_risk,
             limit_pct=max_total_risk,
-            metrics={"heat": heat}
+            metrics={
+                "equity": equity,
+                "trade_risk": trade_risk,
+                "heat_before": heat,
+                "correlation_risk_pct": corr_risk_pct,
+            }
         )
         _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
         return decision
 
-    # --------------------------------------------------------------------------
-    # BƯỚC 8: KIỂM TRA RỦI RO THEO CHIỀU (LONG RISK / SHORT RISK LIMITS)
-    # --------------------------------------------------------------------------
-    if side in ('SHORT', 'SELL'):
-        max_short_risk = float(getattr(config, 'MAX_SHORT_RISK', 0.030))
-        projected_short = current_short_risk + new_trade_risk_pct
-        if projected_short > max_short_risk + 1e-6:
-            decision = RiskDecision(
-                allowed=False,
-                reason_code="MAX_SHORT_RISK_EXCEEDED",
-                reason=f"Projected Short exposure risk ({projected_short*100:.2f}%) exceeds maximum short limit ({max_short_risk*100:.2f}%).",
-                current_risk_pct=current_short_risk,
-                new_trade_risk_pct=new_trade_risk_pct,
-                projected_risk_pct=projected_short,
-                limit_pct=max_short_risk,
-                metrics={"current_short_risk_pct": current_short_risk}
-            )
-            _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
-            return decision
-    else:
-        max_long_risk = float(getattr(config, 'MAX_LONG_RISK', 0.030))
-        projected_long = current_long_risk + new_trade_risk_pct
-        if projected_long > max_long_risk + 1e-6:
-            decision = RiskDecision(
-                allowed=False,
-                reason_code="MAX_LONG_RISK_EXCEEDED",
-                reason=f"Projected Long exposure risk ({projected_long*100:.2f}%) exceeds maximum long limit ({max_long_risk*100:.2f}%).",
-                current_risk_pct=current_long_risk,
-                new_trade_risk_pct=new_trade_risk_pct,
-                projected_risk_pct=projected_long,
-                limit_pct=max_long_risk,
-                metrics={"current_long_risk_pct": current_long_risk}
-            )
-            _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
-            return decision
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 9: KIỂM TRA RỦI RO TƯƠNG QUAN (CORRELATION-ADJUSTED RISK)
-    # --------------------------------------------------------------------------
-    max_corr_risk = float(getattr(config, 'MAX_CORRELATION_RISK', 0.035))
-    corr_info = get_correlation_adjusted_risk(
-        open_positions=portfolio_state.get('open_positions', []),
-        new_trade={
-            "symbol": signal.get('symbol', 'BTC/USDT'),
-            "side": side,
-            "trade_risk_usd": new_trade_risk_usd,
-        },
-        account_equity=equity
-    )
-    corr_risk_pct = corr_info['correlation_risk_pct']
-    if corr_risk_pct > max_corr_risk + 1e-6:
+    except Exception as exc:
+        err_reason = f"Risk Engine Exception: {exc}. UNKNOWN RISK = DO NOT TRADE."
         decision = RiskDecision(
             allowed=False,
-            reason_code="CORRELATION_LIMIT_EXCEEDED",
-            reason=f"Correlation-adjusted portfolio risk ({corr_risk_pct*100:.2f}%) exceeds limit ({max_corr_risk*100:.2f}%).",
-            current_risk_pct=current_total_risk,
-            new_trade_risk_pct=new_trade_risk_pct,
-            projected_risk_pct=corr_risk_pct,
-            limit_pct=max_corr_risk,
-            metrics={"correlation_info": corr_info}
+            reason_code="RISK_ENGINE_EXCEPTION",
+            reason=err_reason,
+            metrics={"is_error": True, "exception": str(exc)}
         )
-        _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
+        _log_risk_decision(ts_now, signal, decision, 0.0, 0.0)
+        _notify_risk_failure(err_reason)
         return decision
-
-    # --------------------------------------------------------------------------
-    # BƯỚC 10: TẤT CẢ LỚP BẢO VỆ ĐỀU ĐẠT -> DUYỆT LỆNH (ALLOW)
-    # --------------------------------------------------------------------------
-    decision = RiskDecision(
-        allowed=True,
-        reason_code="ALLOWED",
-        reason="All portfolio risk constraints and exposure limits satisfied.",
-        current_risk_pct=current_total_risk,
-        new_trade_risk_pct=new_trade_risk_pct,
-        projected_risk_pct=projected_total_risk,
-        limit_pct=max_total_risk,
-        metrics={
-            "equity": equity,
-            "trade_risk": trade_risk,
-            "heat_before": heat,
-            "correlation_risk_pct": corr_risk_pct,
-        }
-    )
-    _log_risk_decision(ts_now, signal, decision, current_total_risk, projected_total_risk)
-    return decision
 
 
 def _log_risk_decision(

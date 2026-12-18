@@ -737,16 +737,41 @@ def handle_resume_command(chat_id: str):
 
 def handle_reconcile_command(chat_id: str):
     """
-    Chạy đối soát tức thì giữa Local và Exchange
+    Chạy đối soát tức thì giữa Local và Exchange theo chuẩn Fail-Closed.
     """
-    from exchange_reconciliation import reconciliation_engine, AtomicStateManager, TRADES_FILE
+    from exchange_reconciliation import (
+        reconciliation_engine, AtomicStateManager, TRADES_FILE, fetch_live_exchange_state,
+        ExchangeLiveState, ReconciliationStatus
+    )
     reply_telegram(chat_id, "⏳ *Đang tiến hành đối soát toàn diện giữa Local State và Exchange...*")
     try:
         local_trades = AtomicStateManager.safe_load_json(TRADES_FILE, allow_missing=True)
+        live_state = fetch_live_exchange_state()
+
+        if isinstance(live_state, ExchangeLiveState) and not live_state.is_verified:
+            err_lines = []
+            for ex, f_dict in live_state.fetch_results.items():
+                for c_name, c_res in f_dict.items():
+                    if not c_res.success:
+                        err_lines.append(
+                            f"• *Exchange:* `{ex.upper()}`\n"
+                            f"• *Check:* Fetch {c_name}\n"
+                            f"• *Result:* `ERROR` ({c_res.error_message})\n"
+                        )
+            msg = (
+                "⚖️ *KẾT QUẢ ĐỐI SOÁT EXCHANGE RECONCILIATION* ⚖️\n\n"
+                "🚨 *RECONCILIATION: UNVERIFIED*\n\n"
+                + "\n".join(err_lines) + "\n"
+                "🛑 *New orders:* `BLOCKED`\n\n"
+                "🛡️ _Bot đã chặn toàn bộ lệnh mở mới để bảo vệ an toàn vốn._"
+            )
+            reply_telegram(chat_id, msg)
+            return
+
         results = reconciliation_engine.reconcile_portfolio(
             local_positions=local_trades,
-            exchange_positions_map={"binance": [], "bybit": []},
-            open_orders_map={"binance": [], "bybit": []}
+            exchange_positions_map=live_state,
+            open_orders_map=live_state.ord_map if isinstance(live_state, ExchangeLiveState) else None
         )
         lines = []
         for k, v in results.items():

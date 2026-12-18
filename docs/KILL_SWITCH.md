@@ -65,5 +65,30 @@ Hệ thống **KHÔNG BAO GIỜ tự động tiếp tục giao dịch** chỉ v�
 ```
 
 ### Lệnh Điều khiển Telegram:
-* **Dừng khẩn cấp:** `/kill` hoặc `/halt`
+* **Dừng khẩn cấp:** `/kill` hoặc `/halt` (Khóa toàn bộ hoạt động mở vị thế mới ngay lập tức)
 * **Khôi phục an toàn:** `/resume` hoặc `/tieptuc`
+
+### Quy trình Khôi phục Bắt buộc khi gõ `/resume`:
+Tuyệt đối không có đường tắt (bypass). Lệnh `/resume` bắt buộc chạy toàn bộ quy trình:
+```text
+/resume
+   ↓
+Check exchange connectivity (kiểm tra kết nối CCXT Binance + Bybit)
+   ↓
+Fetch live positions (tải toàn bộ vị thế thực tế)
+   ↓
+Fetch live open orders (tải toàn bộ lệnh mở)
+   ↓
+Fresh reconciliation (đối soát tức thời)
+   ↓
+Verify native SL (xác minh mọi vị thế đều có Stop Loss)
+   ↓
+Verify native TP (xác minh mọi vị thế đều có Take Profit)
+   ↓
+Verify account/equity (xác minh vốn hợp lệ)
+   ↓
+Verify no critical mismatch
+   ↓
+[ĐẠT 100%] → RUNNING
+[CÓ 1 LỖI] → RESUME REJECTED (Giữ nguyên trạng thái khóa)
+```

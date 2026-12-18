@@ -101,40 +101,56 @@ Mỗi lần từ chối mở lệnh, hệ thống trả về `RiskDecision` vớ
 | Reason Code | Nguyên Nhân Kích Hoạt | Hành Động Hệ Thống |
 | :--- | :--- | :--- |
 | `INVALID_PORTFOLIO_STATE` | Equity bị thiếu, $\le 0$, NaN hoặc dữ liệu hỏng | Dừng ngay lập tức (`UNKNOWN RISK = DO NOT TRADE`) |
+| `RISK_ENGINE_EXCEPTION` | Ngoại lệ/lỗi không mong muốn trong quá trình tính toán | Khóa lệnh mới ngay lập tức, kích hoạt cảnh báo Telegram |
 | `INVALID_TRADE_PARAMS` | Entry/Stop $\le 0$, Long có Stop $\ge$ Entry, hoặc Short có Stop $\le$ Entry | Từ chối lệnh vi phạm logic toán học |
 | `DAILY_LOSS_LIMIT_EXCEEDED` | Lỗ thực tế trong 24h qua vượt quá `MAX_DAILY_LOSS` (3.0%) | Ngắt mạch giao dịch ngày, khóa mọi vị thế mới |
 | `WEEKLY_LOSS_LIMIT_EXCEEDED`| Lỗ thực tế trong 7 ngày qua vượt quá `MAX_WEEKLY_LOSS` (6.0%) | Ngắt mạch giao dịch tuần, khóa mọi vị thế mới |
-| `MAX_POSITIONS_REACHED` | Đã có đủ `MAX_OPEN_POSITIONS` (3 vị thế đang mở) | Chặn mở thêm vị thế thứ 4 |
+| `MAX_POSITIONS_REACHED` | Đã có đủ `MAX_OPEN_POSITIONS` (3 vị thế đang mở toàn cầu) | Chặn mở thêm vị thế thứ 4 trên toàn bộ các sàn |
 | `MAX_RISK_PER_TRADE_EXCEEDED` | Rủi ro lệnh mới vượt quá `MAX_RISK_PER_TRADE` (1.5%) | Yêu cầu giảm position size hoặc thắt chặt Stop |
-| `MAX_TOTAL_OPEN_RISK_EXCEEDED`| Tổng rủi ro hiện tại + lệnh mới $> \text{MAX\_TOTAL\_OPEN\_RISK}$ (4.0%) | Bảo vệ ngân sách nhiệt lượng danh mục |
-| `MAX_LONG_RISK_EXCEEDED` | Rủi ro cộng dồn các lệnh Long $> 3.0\%$ | Ngăn chặn hiện tượng Over-exposure một chiều Bull |
-| `MAX_SHORT_RISK_EXCEEDED` | Rủi ro cộng dồn các lệnh Short $> 3.0\%$ | Ngăn chặn hiện tượng Over-exposure một chiều Bear |
+| `MAX_TOTAL_OPEN_RISK_EXCEEDED`| Tổng rủi ro toàn cầu (Binance + Bybit) + lệnh mới $> 4.0\%$ | Bảo vệ ngân sách nhiệt lượng danh mục cross-exchange |
+| `MAX_LONG_RISK_EXCEEDED` | Rủi ro cộng dồn các lệnh Long cross-exchange $> 3.0\%$ | Ngăn chặn hiện tượng Over-exposure một chiều Bull |
+| `MAX_SHORT_RISK_EXCEEDED` | Rủi ro cộng dồn các lệnh Short cross-exchange $> 3.0\%$ | Ngăn chặn hiện tượng Over-exposure một chiều Bear |
 | `CORRELATION_LIMIT_EXCEEDED` | Rủi ro tương quan sau khi thêm lệnh $> 3.5\%$ | Ngăn chặn gom quá nhiều coin cùng pha biến động |
-| `ALLOWED` | Tất cả 8 lớp giáp bảo vệ đều thỏa mãn | Cho phép chuyển tiếp sang thẩm định AI & Khớp lệnh |
+| `ALLOWED` | Tất cả các lớp giáp bảo vệ đều thỏa mãn | Cho phép chuyển tiếp sang thẩm định AI & Khớp lệnh |
 
 ---
 
-## 5. Hành vi Fail-Safe (Bảo vệ dự phòng)
+## 5. Global Cross-Exchange Portfolio Risk Model
+
+Từ phiên bản hiện tại, rủi ro danh mục **không bao giờ được đánh giá đơn lẻ theo từng sàn**. Thay vào đó, toàn bộ vị thế trên Binance và Bybit được hợp nhất thành một `GlobalPortfolioState` canonical:
+* **Tổng vốn (Total Equity):** Cộng gộp số dư khả dụng và ký quỹ từ Binance + Bybit.
+* **Tổng vị thế mở (Open Positions):** Bao gồm toàn bộ vị thế trên cả 2 sàn.
+* **Quy tắc ngân sách toàn cầu (Global Limits):**
+  * Kịch bản: Binance đang chịu rủi ro 4.0% (BTC 1.5% + ETH 1.5% + SOL 1.0%). Khi Bybit nhận tín hiệu XRP Long 1.0%, lệnh XRP Long **BẮT BUỘC BỊ TỪ CHỐI** với lý do `MAX_TOTAL_OPEN_RISK_EXCEEDED`.
+
+---
+
+## 6. Cơ chế Fail-Closed Tuyệt Đối (Fail-Closed Architecture)
 
 * **Nguyên tắc cốt lõi:** `UNKNOWN RISK = DO NOT TRADE`.
-* Nếu API sàn không trả về số dư hoặc số dư âm $\rightarrow$ Tự động từ chối.
-* Nếu giá Stop Loss không hợp lệ hoặc khoảng cách Stop Loss = 0 $\rightarrow$ Tự động từ chối.
-* Khi ngắt mạch ngày/tuần bị kích hoạt $\rightarrow$ **Không tự ý đóng lệnh đang chạy**, các vị thế đang mở tiếp tục được quản lý an toàn bởi OCO TP/SL trên sàn.
+* Mọi ngoại lệ (Exception) phát sinh trong:
+  * Tính toán khoảng cách rủi ro
+  * Lấy số dư hoặc vốn
+  * Tổng hợp ma trận tương quan
+  * Truy vấn trạng thái danh mục
+  $\rightarrow$ Đều được bọc trong khối `try...except` cấp cao nhất, trả về quyết định `RiskDecision(allowed=False, is_error=True, reason_code="RISK_ENGINE_EXCEPTION")`.
+* **Cảnh báo Telegram:** Khi xảy ra lỗi rủi ro không lường trước, một thông báo khẩn cấp được bắn qua Telegram:
+  ```text
+  🚨 RISK ENGINE FAILURE
+  New orders blocked
+  Reason: ...
+  ```
 
 ---
 
-## 6. Lệnh Chạy Kiểm Thử Tự Động (Test Commands)
+## 7. Lệnh Chạy Kiểm Thử Tự Động (Test Commands)
 
-Chạy bộ test suite 20 kịch bản của Portfolio Risk Engine:
+Chạy bộ test suite của Portfolio Risk Engine (bao gồm kiểm thử Cross-Exchange và Fail-Closed):
 ```powershell
 python -m unittest tests/test_portfolio_risk_engine.py
 ```
 
 Kiểm tra hồi quy toàn bộ hệ thống:
 ```powershell
-# Kiểm tra nạp toàn bộ module
-python -c "import main, paper_trader, signal_engine, multi_exchange_trader, telegram_commander, portfolio_risk_engine; print('OK')"
-
-# Chạy lại Backtest 2 năm chính thức
-$env:PYTHONIOENCODING="utf-8"; python backtest/back_test.py --2y
+python -m unittest discover -s tests -p "test_*.py"
 ```

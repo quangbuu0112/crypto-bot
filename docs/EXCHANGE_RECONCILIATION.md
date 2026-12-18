@@ -77,17 +77,27 @@ Hàm `reconcile_symbol()` trả về một đối tượng `ReconciliationResult
 
 ## 4. TẦN SUẤT & THỜI ĐIỂM ĐỐI SOÁT
 
-Hệ thống kích hoạt đối soát tại 5 thời điểm trọng yếu:
-1. **Startup Recovery Barrier:** Khi bot khởi động lại (trước khi cho phép quét hoặc mở lệnh).
+Hệ thống kích hoạt đối soát tại 5 thời điểm trọng yếu với **Live CCXT Data**:
+1. **Startup Recovery Barrier:** Khi bot khởi động lại (trước khi cho phép quét hoặc mở lệnh) $\rightarrow$ gọi `fetch_live_exchange_state()` thực sự, không dùng mock/empty map.
 2. **Pre-Trade Gate:** Trước khi gửi bất kỳ lệnh Mua/Bán mới nào.
-3. **Post-Execution Check:** Ngay sau khi lệnh Mua/Bán khớp xong để xác nhận vị thế.
+3. **Post-Execution Check:** Ngay sau khi lệnh Mua/Bán khớp xong để xác nhận vị thế và gắn native SL/TP.
 4. **Post-Position Close:** Sau khi một vị thế đóng để đảm bảo không còn lệnh orphan treo trên sàn.
-5. **Periodic Reconciliation Loop:** Chạy độc lập mỗi 5 phút (`RECONCILIATION_INTERVAL_SEC = 300`).
+5. **Periodic Reconciliation Loop:** Chạy độc lập mỗi 5 phút (`RECONCILIATION_INTERVAL_SEC = 300`) được tích hợp trực tiếp vào vòng lặp runtime `main.py`.
 
 ---
 
-## 5. LỆNH ĐIỀU KHIỂN TELEGRAM TƯƠNG TÁC
+## 5. BẮT BUỘC BẢO VỆ NATIVE SL/TP & KIỂM TRA ĐÒN BẨY
 
-Người dùng có thể yêu cầu đối soát tức thì qua Telegram:
-* Gõ: `/reconcile` hoặc `/doisoat`
-* Bot sẽ kết nối sàn, tải toàn bộ vị thế, lệnh mở, số dư và trả về bảng trạng thái trực quan ngay trong tin nhắn Telegram.
+* `REQUIRE_NATIVE_EXCHANGE_SL = True`: Mọi vị thế mở trên sàn BẮT BUỘC phải có lệnh Stop Loss treo trên sàn. Nếu thiếu $\rightarrow$ Khóa mở lệnh mới, kích hoạt cảnh báo, thử đặt bù Stop Loss an toàn.
+* `REQUIRE_NATIVE_EXCHANGE_TP = True`: Mọi vị thế mở trên sàn BẮT BUỘC phải có lệnh Take Profit treo trên sàn. Nếu thiếu $\rightarrow$ Báo lỗi `MISSING_TP`, tự động đặt bù hoặc khóa mở lệnh mới.
+* `CHECK_EXCHANGE_LEVERAGE = True`: Trên sàn Futures (Bybit), đòn bẩy thực tế trên sàn phải khớp với kỳ vọng. Lệch đòn bẩy $\rightarrow$ Khóa mở lệnh mới ngay lập tức.
+
+---
+
+## 6. LỆNH ĐIỀU KHIỂN TELEGRAM /reconcile
+
+Lệnh `/reconcile` (hoặc `/doisoat`) **bắt buộc truy vấn trạng thái thời gian thực từ sàn giao dịch**:
+1. Gọi `fetch_live_exchange_state()` $\rightarrow$ kết nối CCXT query trực tiếp Binance và Bybit.
+2. Tuyệt đối không dùng bản đồ rỗng `{"binance": [], "bybit": []}` hay dữ liệu giả định cục bộ.
+3. Đối soát toàn diện giữa Local state và Live Exchange.
+4. Trả kết quả bảng trạng thái trực quan ngay trong tin nhắn Telegram.

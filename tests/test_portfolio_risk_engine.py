@@ -497,6 +497,86 @@ class TestPortfolioRiskEngine(unittest.TestCase):
         # Vì có Short hedge Long, correlation-adjusted risk phải nhỏ hơn đáng kể direct sum!
         self.assertLess(corr_res["correlation_risk_pct"], direct_sum_risk)
 
+    # --------------------------------------------------------------------------
+    # CRITICAL TEST: Cross-Exchange Portfolio Risk Rejection (Section 27)
+    # --------------------------------------------------------------------------
+    def test_critical_cross_exchange_risk_rejection(self):
+        """
+        Scenario bắt buộc:
+        Binance: BTC risk 1.5%, ETH risk 1.5%, SOL risk 1.0% (Tổng = 4.0%)
+        Bybit: Thử mở XRP Long risk 1.0%
+        MAX_TOTAL_OPEN_RISK = 4.0%
+        -> PHẢI BỊ REJECT với reason MAX_TOTAL_OPEN_RISK_EXCEEDED
+        """
+        from portfolio_risk_engine import build_global_portfolio_state
+
+        config.MAX_OPEN_POSITIONS = 5 # Cho phép mở 5 vị thế để kiểm tra trần rủi ro vốn
+
+        binance_positions = [
+            {"exchange": "binance", "symbol": "BTC/USDT", "side": "LONG", "entry_price": 100.0, "stop_loss": 98.0, "position_size_usdt": 750.0},
+            {"exchange": "binance", "symbol": "ETH/USDT", "side": "LONG", "entry_price": 100.0, "stop_loss": 98.0, "position_size_usdt": 750.0},
+            {"exchange": "binance", "symbol": "SOL/USDT", "side": "LONG", "entry_price": 100.0, "stop_loss": 98.0, "position_size_usdt": 500.0},
+        ]
+        bybit_positions = []
+
+        global_state = build_global_portfolio_state(
+            exchanges_data={
+                "binance": {"equity": 600.0, "open_positions": binance_positions},
+                "bybit": {"equity": 400.0, "open_positions": bybit_positions}
+            },
+            total_equity=1000.0
+        )
+
+        new_bybit_signal = {
+            "exchange": "bybit",
+            "symbol": "XRP/USDT",
+            "side": "LONG",
+            "entry_price": 1.0,
+            "stop_loss": 0.98,
+            "position_size_usdt": 500.0  # Risk $10 = 1.0%
+        }
+
+        decision = can_open_trade(new_bybit_signal, global_state)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason_code, "MAX_TOTAL_OPEN_RISK_EXCEEDED")
+        self.assertIn("exceeds maximum limit", decision.reason)
+
+    # --------------------------------------------------------------------------
+    # CRITICAL TEST: Fail-Closed Risk Engine Failure (Section 28)
+    # --------------------------------------------------------------------------
+    def test_critical_risk_engine_failure_fail_closed(self):
+        """
+        Scenario bắt buộc:
+        Bất kỳ Exception nào trong risk engine:
+        -> PHẢI FAIL-CLOSED: allowed=False, is_error=True, alert được kích hoạt.
+        """
+        from unittest.mock import patch
+        from portfolio_risk_engine import kill_switch
+
+        signal = {
+            "symbol": "BTC/USDT",
+            "side": "LONG",
+            "entry_price": 100.0,
+            "stop_loss": 98.0,
+            "position_size_usdt": 500.0,
+        }
+        portfolio_state = {
+            "equity": 1000.0,
+            "open_positions": [],
+        }
+
+        alerts = []
+        kill_switch.set_telegram_callback(lambda msg: alerts.append(msg))
+
+        with patch("portfolio_risk_engine.calculate_trade_risk", side_effect=RuntimeError("Simulated critical mathematical fault")):
+            decision = can_open_trade(signal, portfolio_state)
+            self.assertFalse(decision.allowed)
+            self.assertTrue(decision.is_error)
+            self.assertEqual(decision.reason_code, "RISK_ENGINE_EXCEPTION")
+            self.assertIn("Simulated critical mathematical fault", decision.reason)
+            self.assertGreater(len(alerts), 0)
+            self.assertIn("RISK ENGINE FAILURE", alerts[0])
+
 
 if __name__ == "__main__":
     unittest.main()

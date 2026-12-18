@@ -75,7 +75,19 @@ Hệ thống phân loại bối cảnh thị trường tại thời điểm nế
 
 ---
 
-## 5. Hướng dẫn Lệnh Chạy (CLI Commands)
+## 5. Mô hình Kế toán Vốn Thực tế (Realistic Capital Accounting)
+
+* **Account ROI từ Equity Curve:** Tuyệt đối không cộng dồn thô phần trăm trade return ($\sum \text{pnl\_pct}$). Lợi suất tài khoản được tính trực tiếp từ đường cong vốn tăng trưởng nối tiếp (sequential dynamic compounding equity curve).
+* **Mô hình Sizing theo Rủi ro Thực tế:**
+  $$\text{Initial Risk (USD)} = \text{Account Equity} \times 1.5\%$$
+  $$\text{Position Size (USD)} = \min\left( \frac{\text{Initial Risk (USD)}}{\text{Stop Loss Distance \%}}, \text{Account Equity} \times 25\% \right)$$
+* **Real R-Multiple:** Mỗi lệnh ghi nhận $R = \frac{\text{Net PnL (USD)}}{\text{Initial Risk (USD)}}$ thực tế thay vì chia $1.5\%$ giả định.
+* **Thời gian thoát lệnh (Exit Time):** Mọi lệnh giao dịch bắt buộc lưu trữ chính xác `entry_time` và `exit_time`.
+* **Single Source of Truth:** `reports/walk_forward_report.json`, `reports/WALK_FORWARD_QUANT_REPORT.md`, và `reports/walk_forward_report.html` được xuất tự động từ cùng một đối tượng dữ liệu duy nhất, loại bỏ hoàn toàn số liệu hardcoded.
+
+---
+
+## 6. Hướng dẫn Lệnh Chạy (CLI Commands)
 
 Chạy Walk-Forward tiêu chuẩn (Train 24m, Val 6m, Test 6m, Monte Carlo 1,000 sims):
 ```powershell

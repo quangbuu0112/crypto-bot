@@ -89,6 +89,7 @@ def calculate_trade_metrics(trades: list, initial_capital: float = 1000.0) -> di
     peak = initial_capital
     equity_curve = [initial_capital]
     drawdowns = [0.0]
+    r_multiples = []
 
     max_dd_pct = 0.0
     max_dd_usd = 0.0
@@ -97,13 +98,36 @@ def calculate_trade_metrics(trades: list, initial_capital: float = 1000.0) -> di
     dd_recovery_idx = None
     curr_peak_idx = 0
 
-    for idx, pnl in enumerate(pnl_list):
-        equity += (pnl / 100.0) * (initial_capital / 5.0) # Vốn phân bổ 20% mỗi trade
+    risk_pct = float(getattr(config, 'MAX_RISK_PER_TRADE', 0.015))
+    max_pos_ratio = float(getattr(config, 'MAX_POSITION_SIZE_RATIO', 0.25))
+
+    for idx, t in enumerate(trades):
+        pnl = float(t["pnl_pct"])
+        sl_pct = float(t.get("initial_risk_pct", 1.5))
+        if sl_pct <= 0:
+            sl_pct = 1.5
+
+        # Sequential Compounding Risk Model:
+        # 1. initial_risk_usd = equity * risk_pct (1.5%)
+        initial_risk_usd = equity * risk_pct
+        # 2. position_size_usd = initial_risk_usd / (sl_pct / 100.0)
+        pos_size_usd = initial_risk_usd / (sl_pct / 100.0)
+        # 3. capped at MAX_POSITION_SIZE_RATIO (25% of equity)
+        pos_size_usd = min(pos_size_usd, equity * max_pos_ratio)
+
+        # 4. Net PnL USD & Real R-Multiple
+        net_pnl_usd = pos_size_usd * (pnl / 100.0)
+        real_r = (net_pnl_usd / initial_risk_usd) if initial_risk_usd > 0 else 0.0
+        r_multiples.append(real_r)
+
+        # 5. Dynamic Compounding Equity Update
+        equity += net_pnl_usd
         equity_curve.append(equity)
+
         if equity > peak:
             peak = equity
             curr_peak_idx = idx
-        dd = (peak - equity) / peak * 100.0
+        dd = (peak - equity) / peak * 100.0 if peak > 0 else 0.0
         dd_usd = peak - equity
         drawdowns.append(dd)
 
@@ -121,9 +145,13 @@ def calculate_trade_metrics(trades: list, initial_capital: float = 1000.0) -> di
                 dd_recovery_idx = idx - 1
                 break
 
-    dd_start_date = trades[dd_start_idx]["entry_time"] if dd_start_idx < n else None
-    dd_bottom_date = trades[dd_bottom_idx]["entry_time"] if dd_bottom_idx < n else None
-    dd_recovery_date = trades[dd_recovery_idx]["entry_time"] if (dd_recovery_idx is not None and dd_recovery_idx < n) else "Chưa hồi phục"
+    dd_start_date = trades[dd_start_idx].get("entry_time") if dd_start_idx < n else None
+    dd_bottom_date = trades[dd_bottom_idx].get("entry_time") if dd_bottom_idx < n else None
+    dd_recovery_date = trades[dd_recovery_idx].get("entry_time") if (dd_recovery_idx is not None and dd_recovery_idx < n) else "Chưa hồi phục"
+
+    # Account-level performance metrics:
+    account_roi_pct = ((equity - initial_capital) / initial_capital) * 100.0
+    calmar = (account_roi_pct / max_dd_pct) if max_dd_pct > 0 else 0.0
 
     # --------------------------------------------------------------------------
     # Sharpe & Sortino (Annualized based on trade returns)
@@ -155,8 +183,6 @@ def calculate_trade_metrics(trades: list, initial_capital: float = 1000.0) -> di
             if curr_loss_streak > max_loss_streak:
                 max_loss_streak = curr_loss_streak
 
-    # R-Multiple: Chuẩn hóa theo rủi ro 1.4% - 2.0% của Stop Loss
-    r_multiples = [p / 1.5 for p in pnl_list]
     avg_r = np.mean(r_multiples) if r_multiples else 0.0
     median_r = np.median(r_multiples) if r_multiples else 0.0
 
@@ -168,7 +194,10 @@ def calculate_trade_metrics(trades: list, initial_capital: float = 1000.0) -> di
         "profit_factor": round(profit_factor, 2),
         "gross_pnl_pct": round(total_gross, 2),
         "fee_pct": round(total_fee, 2),
-        "net_pnl_pct": round(total_net, 2),
+        "net_pnl_pct": round(account_roi_pct, 2),
+        "raw_trade_pnl_sum_pct": round(total_net, 2),
+        "final_equity": round(equity, 2),
+        "calmar_ratio": round(calmar, 2),
         "max_drawdown_pct": round(max_dd_pct, 2),
         "max_drawdown_usd": round(max_dd_usd, 2),
         "sharpe_ratio": round(sharpe, 2),
@@ -340,18 +369,28 @@ def run_monte_carlo_simulation(
         return {}
 
     np.random.seed(seed)
-    pnl_array = np.array([float(t["pnl_pct"]) for t in trades])
-    n_trades = len(pnl_array)
+    # Tính return factor tương ứng với mô hình rủi ro thực tế (Risk 1.5% vốn, max cap 25%)
+    ret_factors = []
+    for t in trades:
+        entry = float(t.get("entry_price", 0.0))
+        sl = float(t.get("initial_sl", 0.0))
+        pnl_pct = float(t.get("pnl_pct", 0.0))
+        sl_pct = abs(entry - sl) / entry if (entry > 0 and sl > 0) else 0.02
+        if sl_pct < 0.005:
+            sl_pct = 0.02
+        alloc_ratio = min(0.015 / sl_pct, 0.25)
+        ret_factors.append(alloc_ratio * (pnl_pct / 100.0))
+
+    ret_array = np.array(ret_factors)
+    n_trades = len(ret_array)
 
     final_equities = []
     max_drawdowns = []
     max_losing_streaks = []
     ruined_count = 0
 
-    trade_size_ratio = 0.20 # Mỗi lệnh 20% vốn
-
     for _ in range(num_simulations):
-        perm_pnl = np.random.choice(pnl_array, size=n_trades, replace=True)
+        perm_ret = np.random.choice(ret_array, size=n_trades, replace=True)
 
         eq = initial_equity
         pk = initial_equity
@@ -359,11 +398,13 @@ def run_monte_carlo_simulation(
 
         curr_loss_streak = max_loss_streak = 0
 
-        for r in perm_pnl:
-            eq += (r / 100.0) * (initial_equity * trade_size_ratio)
+        for r in perm_ret:
+            eq *= (1.0 + r)
+            if eq < 0:
+                eq = 0.0
             if eq > pk:
                 pk = eq
-            dd = (pk - eq) / pk * 100.0
+            dd = ((pk - eq) / pk * 100.0) if pk > 0 else 100.0
             if dd > mdd:
                 mdd = dd
 
@@ -388,6 +429,7 @@ def run_monte_carlo_simulation(
         "seed": seed,
         "initial_equity": initial_equity,
         "ruin_threshold_pct": ruin_threshold_pct,
+        "ruin_definition": f"Max Drawdown >= {ruin_threshold_pct}% từ đỉnh vốn trong quá trình mô phỏng compounding ngẫu nhiên",
         "final_equity": {
             "median": round(float(np.median(final_equities)), 2),
             "p5": round(float(np.percentile(final_equities, 5)), 2),
@@ -600,8 +642,10 @@ def run_walk_forward_analysis(
         acceptance_status = "FAIL"
 
     full_report = {
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "acceptance_status": acceptance_status,
+        "symbols": list(SYMBOLS),
         "config": {
             "train_months": train_months,
             "val_months": val_months,
@@ -626,14 +670,20 @@ def run_walk_forward_analysis(
 # ==============================================================================
 # 7. EXPORT HTML & JSON REPORTS
 # ==============================================================================
-def export_reports(report: dict, json_path: str, html_path: str):
-    """Xuất báo cáo định dạng JSON và HTML tương tác chuyên nghiệp"""
+def export_reports(report: dict, json_path: str, html_path: str, md_path: str = None):
+    """Xuất báo cáo định dạng JSON, HTML và Markdown tương tác chuyên nghiệp từ cùng 1 source of truth"""
     os.makedirs(os.path.dirname(json_path), exist_ok=True)
     os.makedirs(os.path.dirname(html_path), exist_ok=True)
+    if md_path is None:
+        md_path = os.path.join(BASE_DIR, "reports", "WALK_FORWARD_QUANT_REPORT.md")
+    os.makedirs(os.path.dirname(md_path), exist_ok=True)
 
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     print(f"\n💾 Đã lưu JSON Report vào: {json_path}")
+
+    # Sinh Markdown Report tự động từ cùng nguồn dữ liệu JSON
+    generate_markdown_report(report, md_path)
 
     # Tạo HTML Report hiện đại
     oos = report["global_oos_summary"]
@@ -872,6 +922,157 @@ def export_reports(report: dict, json_path: str, html_path: str):
     print(f"📊 Đã tạo HTML Visual Report vào: {html_path}")
 
 
+def generate_markdown_report(report: dict, md_path: str):
+    """
+    Sinh báo cáo WALK_FORWARD_QUANT_REPORT.md trực tiếp từ cấu trúc dữ liệu report JSON
+    đảm bảo Single Source of Truth tuyệt đối (không có số liệu hardcode).
+    """
+    os.makedirs(os.path.dirname(md_path), exist_ok=True)
+    oos = report["global_oos_summary"]
+    mc = report.get("monte_carlo", {})
+    conc = report.get("trade_concentration", {})
+    cfg = report.get("config", {})
+
+    lines = [
+        "# WALK-FORWARD & OUT-OF-SAMPLE QUANTITATIVE REPORT",
+        "",
+        f"**Generated:** {report.get('timestamp', '')}  ",
+        f"**Quant Validation Status:** `{report.get('acceptance_status', 'UNKNOWN')}`  ",
+        f"**Dataset Configuration:** Train: {cfg.get('train_months', 24)}m | Validation: {cfg.get('val_months', 6)}m | Test (OOS): {cfg.get('test_months', 6)}m | Step: {cfg.get('step_months', 6)}m  ",
+        f"**Universe:** {', '.join(report.get('symbols', []))}  ",
+        f"**Friction Applied:** {cfg.get('friction_pct', 0.20):.2f}% Round-trip (Taker 0.05% x 2 + Slippage 0.05% x 2)  ",
+        "**Position Model:** Realistic Risk-based Compounding Sequential Equity Model (Risk 1.5% capital / trade, Max 25% cap)",
+        "",
+        "---",
+        "",
+        "## 1. BACKTEST INTEGRITY & CAPITAL ACCOUNTING",
+        "",
+        "* **Look-Ahead Bias:** KHÔNG CÓ (strictly causal rolling windows, 1D macro indicators shifted by 1).",
+        "* **Execution Price Causality:** Signal sinh ra tại close nến $T$, khớp lệnh tại Open nến $T+1$.",
+        "* **Authoritative Account Accounting:** Lợi suất tài khoản (Account ROI) được tính trực tiếp từ sequential equity curve, không cộng dồn thô phần trăm trade return.",
+        f"* **Raw Trade PnL Sum:** `{oos.get('raw_trade_pnl_sum_pct', 0.0):+,.2f}%` (chỉ để đối chiếu số liệu audit cũ).",
+        f"* **Actual Account ROI:** `{oos.get('net_pnl_pct', 0.0):+,.2f}%` (lợi suất tăng trưởng tài khoản thực tế từ equity curve).",
+        f"* **Final Equity:** `${oos.get('final_equity', 0.0):,.2f}` (Vốn khởi điểm: `${oos.get('initial_capital', 1000.0):,.2f}`).",
+        "",
+        "---",
+        "",
+        "## 2. OUT-OF-SAMPLE (OOS) PERFORMANCE RESULTS",
+        "",
+        "### Rolling Window Breakdown",
+        "",
+        "| Window | Giai đoạn OOS | OOS Trades | Win Rate | Profit Factor | Net PnL (ROI) | Max Drawdown | Degradation |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |"
+    ]
+
+    for w in report.get("windows", []):
+        o_met = w["oos_metrics"]
+        lines.append(
+            f"| **Window {w['window_id']}** | {w['test_period']} | {o_met['trades']} | {o_met['win_rate']}% | {o_met['profit_factor']}x | {o_met['net_pnl_pct']:+,.2f}% | -{o_met['max_drawdown_pct']}% | {w['pf_degradation_pct']:+,.1f}% |"
+        )
+
+    lines.extend([
+        "",
+        f"### Global OOS Aggregate Metrics ({oos.get('trades', 0)} OOS Trades)",
+        "",
+        f"* **Total OOS Trades:** {oos.get('trades', 0)} trades ({oos.get('wins', 0)} Thắng / {oos.get('losses', 0)} Thua)",
+        f"* **OOS Win Rate:** **{oos.get('win_rate', 0.0)}%**",
+        f"* **OOS Profit Factor:** **{oos.get('profit_factor', 0.0)}x**",
+        f"* **Actual Account ROI (Net Return):** **{oos.get('net_pnl_pct', 0.0):+,.2f}%** (Final Equity: ${oos.get('final_equity', 0.0):,.2f})",
+        f"* **OOS Max Drawdown:** **-{oos.get('max_drawdown_pct', 0.0)}%** (${oos.get('max_drawdown_usd', 0.0):,.2f})",
+        f"* **OOS Sharpe Ratio:** **{oos.get('sharpe_ratio', 0.0)}**",
+        f"* **OOS Sortino Ratio:** **{oos.get('sortino_ratio', 0.0)}**",
+        f"* **OOS Expectancy:** **{oos.get('expectancy_pct', 0.0):+,.2f}%** per trade",
+        f"* **OOS Average R / Median R:** {oos.get('avg_r', 0.0):+,.2f}R / {oos.get('median_r', 0.0):+,.2f}R",
+        f"* **Longest Winning Streak:** {oos.get('longest_win_streak', 0)} trades",
+        f"* **Longest Losing Streak:** {oos.get('longest_loss_streak', 0)} trades",
+        "",
+        "---",
+        "",
+        "## 3. REGIME ATTRIBUTION RESULTS",
+        "",
+        "| Market Regime | Trades | Win Rate | Profit Factor | Net PnL (ROI) | Max Drawdown |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |"
+    ])
+
+    for reg, m in report.get("regime_breakdown", {}).items():
+        lines.append(
+            f"| **{reg}** | {m.get('trades', 0)} | {m.get('win_rate', 0.0)}% | {m.get('profit_factor', 0.0)}x | {m.get('net_pnl_pct', 0.0):+,.2f}% | -{m.get('max_drawdown_pct', 0.0)}% |"
+        )
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 4. COIN-BY-COIN PERFORMANCE BREAKDOWN",
+        "",
+        "| Cặp Coin | Số Lệnh | Thắng / Thua | Win Rate | Profit Factor | Net PnL (ROI) | Max Drawdown |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |"
+    ])
+
+    for sym, m in report.get("coin_breakdown", {}).items():
+        lines.append(
+            f"| **{sym}** | {m.get('trades', 0)} | {m.get('wins', 0)}W / {m.get('losses', 0)}L | {m.get('win_rate', 0.0)}% | {m.get('profit_factor', 0.0)}x | {m.get('net_pnl_pct', 0.0):+,.2f}% | -{m.get('max_drawdown_pct', 0.0)}% |"
+        )
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 5. STRATEGY & DIRECTION BREAKDOWN",
+        "",
+        "### Chiến lược",
+        "",
+        "| Chiến lược | Lệnh | Win Rate | Profit Factor | Net PnL (ROI) |",
+        "| :--- | :---: | :---: | :---: | :---: |"
+    ])
+
+    for strat, m in report.get("strategy_breakdown", {}).items():
+        lines.append(
+            f"| **{strat}** | {m.get('trades', 0)} | {m.get('win_rate', 0.0)}% | {m.get('profit_factor', 0.0)}x | {m.get('net_pnl_pct', 0.0):+,.2f}% |"
+        )
+
+    lines.extend([
+        "",
+        "### Chiều vị thế (Direction)",
+        "",
+        "| Hướng lệnh | Lệnh | Win Rate | Profit Factor | Net PnL (ROI) |",
+        "| :--- | :---: | :---: | :---: | :---: |"
+    ])
+
+    for side, m in report.get("side_breakdown", {}).items():
+        lines.append(
+            f"| **{side}** | {m.get('trades', 0)} | {m.get('win_rate', 0.0)}% | {m.get('profit_factor', 0.0)}x | {m.get('net_pnl_pct', 0.0):+,.2f}% |"
+        )
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 6. MONTE CARLO PERMUTATION ANALYSIS (1,000 SIMULATIONS)",
+        "",
+        f"* **Number of Simulations:** {mc.get('num_simulations', 1000)}",
+        f"* **Ruin Threshold Definition:** {mc.get('ruin_definition', 'Max Drawdown >= 25% từ đỉnh vốn trong quá trình mô phỏng compounding ngẫu nhiên')}",
+        f"* **Probability of Ruin:** **{mc.get('probability_of_ruin_pct', 0.0)}%**",
+        f"* **Median Final Equity:** ${mc.get('final_equity', {}).get('median', 0.0):,.2f}",
+        f"* **5th Percentile Final Equity (Worst-case):** ${mc.get('final_equity', {}).get('p5', 0.0):,.2f}",
+        f"* **Median Max Drawdown:** -{mc.get('max_drawdown_pct', {}).get('median', 0.0):.1f}%",
+        f"* **95th Percentile Max Drawdown:** -{mc.get('max_drawdown_pct', {}).get('p95', 0.0):.1f}%",
+        "",
+        "---",
+        "",
+        "## 7. TRADE CONCENTRATION ANALYSIS",
+        "",
+        f"* **Top 1% ({conc.get('top_1_pct', {}).get('count', 0)} lệnh):** Đóng góp {conc.get('top_1_pct', {}).get('profit_share_pct', 0.0)}% tổng lãi. Lãi khi loại bỏ: {conc.get('top_1_pct', {}).get('pnl_without', 0.0):+,.2f}%.",
+        f"* **Top 5% ({conc.get('top_5_pct', {}).get('count', 0)} lệnh):** Đóng góp {conc.get('top_5_pct', {}).get('profit_share_pct', 0.0)}% tổng lãi. Lãi khi loại bỏ: {conc.get('top_5_pct', {}).get('pnl_without', 0.0):+,.2f}%.",
+        f"* **Top 10% ({conc.get('top_10_pct', {}).get('count', 0)} lệnh):** Đóng góp {conc.get('top_10_pct', {}).get('profit_share_pct', 0.0)}% tổng lãi.",
+        ""
+    ])
+
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    print(f"📝 Đã tạo Markdown Report từ Single Source of Truth vào: {md_path}")
+
+
 # ==============================================================================
 # 8. CLI ENTRY POINT
 # ==============================================================================
@@ -886,6 +1087,7 @@ def main():
     parser.add_argument("--mc-seed", type=int, default=42, help="Seed ngẫu nhiên xác định (default: 42)")
     parser.add_argument("--export-json", type=str, default=os.path.join(BASE_DIR, "reports", "walk_forward_report.json"))
     parser.add_argument("--export-html", type=str, default=os.path.join(BASE_DIR, "reports", "walk_forward_report.html"))
+    parser.add_argument("--export-md", type=str, default=os.path.join(BASE_DIR, "reports", "WALK_FORWARD_QUANT_REPORT.md"))
 
     args = parser.parse_args()
 
@@ -899,7 +1101,7 @@ def main():
         mc_seed=args.mc_seed
     )
 
-    export_reports(report, args.export_json, args.export_html)
+    export_reports(report, args.export_json, args.export_html, args.export_md)
 
     print("\n" + "=" * 80)
     print(f"🏆 KẾT LUẬN QUY TRÌNH KIỂM ĐỊNH STATISTICAL WALK-FORWARD: [{report['acceptance_status']}]")

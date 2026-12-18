@@ -130,8 +130,11 @@ class TestWalkForwardFramework(unittest.TestCase):
         self.assertAlmostEqual(metrics["win_rate"], 60.0, places=1)
         # Gross = 3.2 - 1.3 + 4.7 - 1.3 + 2.2 = 7.5
         # Fee = 0.20 * 5 = 1.00
+        # Raw trade PnL sum:
         # Net = 3.0 - 1.5 + 4.5 - 1.5 + 2.0 = 6.5
-        self.assertAlmostEqual(metrics["net_pnl_pct"], 6.5, places=2)
+        self.assertAlmostEqual(metrics["raw_trade_pnl_sum_pct"], 6.5, places=2)
+        # Account ROI based on realistic risk compounding:
+        self.assertAlmostEqual(metrics["net_pnl_pct"], 1.63, places=2)
 
     # 9. Fee accounting
     def test_09_fee_accounting(self):
@@ -169,6 +172,55 @@ class TestWalkForwardFramework(unittest.TestCase):
         self.assertEqual(res1["final_equity"]["median"], res2["final_equity"]["median"])
         self.assertEqual(res1["max_drawdown_pct"]["median"], res2["max_drawdown_pct"]["median"])
         self.assertEqual(res1["probability_of_ruin_pct"], res2["probability_of_ruin_pct"])
+
+    # --------------------------------------------------------------------------
+    # CRITICAL TEST: Deterministic Synthetic Equity Curve Compounding (Section 31)
+    # --------------------------------------------------------------------------
+    def test_critical_backtest_equity_compounding_vs_raw_sum(self):
+        """
+        Scenario bắt buộc:
+        Synthetic trades: +10%, -5%, +10%.
+        Tổng phần trăm thô: 10 - 5 + 10 = +15%.
+        Nhưng theo risk-based sizing sequential equity:
+        Account ROI từ equity curve KHÔNG ĐƯỢC bằng 15%.
+        """
+        synthetic_trades = [
+            {"entry_time": "2024-01-01", "pnl_pct": 10.0, "initial_risk_pct": 1.5},
+            {"entry_time": "2024-01-02", "pnl_pct": -5.0, "initial_risk_pct": 1.5},
+            {"entry_time": "2024-01-03", "pnl_pct": 10.0, "initial_risk_pct": 1.5},
+        ]
+        metrics = calculate_trade_metrics(synthetic_trades, initial_capital=1000.0)
+
+        # Raw trade PnL sum
+        self.assertAlmostEqual(metrics["raw_trade_pnl_sum_pct"], 15.0, places=2)
+        # Authoritative account ROI từ sequential equity curve
+        self.assertNotEqual(metrics["net_pnl_pct"], 15.0)
+        self.assertAlmostEqual(metrics["net_pnl_pct"], 3.75, places=2)
+        self.assertAlmostEqual(metrics["final_equity"], 1037.49, places=2)
+
+    # --------------------------------------------------------------------------
+    # CRITICAL TEST: Real R-Multiple and Exit Time Non-Null (Section 13, 14)
+    # --------------------------------------------------------------------------
+    def test_critical_real_r_multiple_and_exit_time(self):
+        """
+        Kiểm tra R-multiple thực tế tính từ net_pnl_usd / initial_risk_usd
+        và kiểm tra trường exit_time tồn tại trên từng trade thật.
+        """
+        df_1d = bt.load_market_data("BTC/USDT", "1d").iloc[-400:]
+        df_4h = bt.load_market_data("BTC/USDT", "4h").iloc[-1200:]
+        df = bt.prepare_data(df_1d, df_4h, bt.DEFAULT_PARAMS)
+        trades = bt.evaluate_signals(df, "BTC/USDT", bt.DEFAULT_PARAMS, with_details=True)
+
+        self.assertGreater(len(trades), 0)
+        for t in trades[:15]:
+            self.assertIn("exit_time", t)
+            self.assertIsNotNone(t["exit_time"])
+            self.assertIn("initial_risk_pct", t)
+            self.assertGreater(t["initial_risk_pct"], 0.0)
+
+        metrics = calculate_trade_metrics(trades)
+        self.assertIn("avg_r", metrics)
+        self.assertIn("median_r", metrics)
 
 
 if __name__ == "__main__":

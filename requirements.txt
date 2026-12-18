@@ -1,7 +1,7 @@
-ccxt
-pandas
-pandas-ta
-python-dotenv
-requests
-google-genai
-pydantic
+ccxt==4.5.70
+pandas==3.0.5
+pandas-ta==0.4.71b0
+python-dotenv==1.2.2
+requests==2.34.2
+google-genai==2.16.0
+pydantic==2.13.4

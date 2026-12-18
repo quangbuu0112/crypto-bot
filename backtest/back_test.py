@@ -215,6 +215,7 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                 pnl_pct = 0.0
                 exit_price = entry_price
                 end = min(i + 1 + hold_bars, n)
+                exit_idx = end - 1
 
                 for j in range(i + 1, end):
                     if not tp1_hit:
@@ -225,11 +226,13 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                                 result = "WIN"
                                 exit_price = tp2
                                 pnl_pct = (tp1_share * tp1_pct + tp2_share * tp2_pct) * 100
+                                exit_idx = j
                                 break
                         elif lows[j] <= current_sl:
                             result = "LOSS"
                             exit_price = current_sl
                             pnl_pct = -sl_pct * 100
+                            exit_idx = j
                             break
                     else:
                         trailing_sl = max(entry_price, ema_entry[j])
@@ -238,28 +241,36 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                             rem_pct = (exit_price - entry_price) / entry_price
                             result = "WIN"
                             pnl_pct = (tp1_share * tp1_pct + tp2_share * max(0.0, rem_pct)) * 100
+                            exit_idx = j
                             break
                         elif highs[j] >= tp2:
                             result = "WIN"
                             exit_price = tp2
                             pnl_pct = (tp1_share * tp1_pct + tp2_share * tp2_pct) * 100
+                            exit_idx = j
                             break
 
                 if result == "SIDEWAY":
                     exit_price = closes[end - 1]
                     rem_pct = (exit_price - entry_price) / entry_price
                     pnl_pct = (tp1_share * tp1_pct + tp2_share * rem_pct) * 100 if tp1_hit else rem_pct * 100
+                    exit_idx = end - 1
 
                 gross_pnl = pnl_pct
                 net_pnl = round(gross_pnl - friction_pct, 3)
                 final_result = "WIN" if net_pnl > 0 else "LOSS"
+                exit_time_str = pd.Timestamp(timestamps[exit_idx]).strftime("%Y-%m-%d %H:%M")
 
                 trade_data = {
                     "symbol": symbol,
                     "type": "LONG_TREND",
+                    "side": "LONG",
                     "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                    "exit_time": exit_time_str,
                     "entry_price": round(entry_price, 6),
                     "exit_price": round(exit_price, 6),
+                    "initial_sl": round(initial_sl, 6),
+                    "initial_risk_pct": round(sl_pct * 100, 3),
                     "rsi": round(float(r), 2),
                     "adx": round(float(adx_val), 2),
                     "result": final_result,
@@ -267,7 +278,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                     "fee_pct": round(friction_pct, 3),
                     "pnl_pct": net_pnl,
                 }
-                trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                trades.append(trade_data if with_details else {
+                    "result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3),
+                    "fee_pct": round(friction_pct, 3), "entry_time": trade_data["entry_time"],
+                    "exit_time": exit_time_str, "initial_risk_pct": trade_data["initial_risk_pct"], "side": "LONG"
+                })
                 continue
 
         # =========================================================================
@@ -326,6 +341,7 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                 pnl_pct = 0.0
                 exit_price = entry_price
                 end = min(i + 1 + hold_bars, n)
+                exit_idx = end - 1
 
                 for j in range(i + 1, end):
                     if not tp1_hit:
@@ -336,11 +352,13 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                                 result = "WIN"
                                 exit_price = tp2
                                 pnl_pct = (short_tp1_share * tp1_pct + short_tp2_share * tp2_pct) * 100
+                                exit_idx = j
                                 break
                         elif highs[j] >= current_sl:
                             result = "LOSS"
                             exit_price = current_sl
                             pnl_pct = -sl_pct * 100
+                            exit_idx = j
                             break
                     else:
                         trailing_sl = min(entry_price, ema_entry[j])
@@ -349,28 +367,36 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                             rem_pct = (entry_price - exit_p) / entry_price
                             result = "WIN"
                             pnl_pct = (short_tp1_share * tp1_pct + short_tp2_share * max(0.0, rem_pct)) * 100
+                            exit_idx = j
                             break
                         elif lows[j] <= tp2:
                             result = "WIN"
                             exit_price = tp2
                             pnl_pct = (short_tp1_share * tp1_pct + short_tp2_share * tp2_pct) * 100
+                            exit_idx = j
                             break
 
                 if result == "SIDEWAY":
                     exit_price = closes[end - 1]
                     rem_pct = (entry_price - exit_price) / entry_price
                     pnl_pct = (short_tp1_share * tp1_pct + short_tp2_share * rem_pct) * 100 if tp1_hit else rem_pct * 100
+                    exit_idx = end - 1
 
                 gross_pnl = pnl_pct
                 net_pnl = round(gross_pnl - friction_pct, 3)
                 final_result = "WIN" if net_pnl > 0 else "LOSS"
+                exit_time_str = pd.Timestamp(timestamps[exit_idx]).strftime("%Y-%m-%d %H:%M")
 
                 trade_data = {
                     "symbol": symbol,
                     "type": "FUTURES_SHORT",
+                    "side": "SHORT",
                     "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                    "exit_time": exit_time_str,
                     "entry_price": round(entry_price, 6),
                     "exit_price": round(exit_price, 6),
+                    "initial_sl": round(initial_sl, 6),
+                    "initial_risk_pct": round(sl_pct * 100, 3),
                     "rsi": round(float(r), 2),
                     "adx": round(float(adx_val), 2),
                     "result": final_result,
@@ -378,7 +404,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                     "fee_pct": round(friction_pct, 3),
                     "pnl_pct": net_pnl,
                 }
-                trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                trades.append(trade_data if with_details else {
+                    "result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3),
+                    "fee_pct": round(friction_pct, 3), "entry_time": trade_data["entry_time"],
+                    "exit_time": exit_time_str, "initial_risk_pct": trade_data["initial_risk_pct"], "side": "SHORT"
+                })
                 continue
 
         # =========================================================================
@@ -411,34 +441,43 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                     pnl_pct = 0.0
                     exit_price = entry_price
                     end = min(i + 1 + 24, n)
+                    exit_idx = end - 1
 
                     for j in range(i + 1, end):
                         if highs[j] >= tp:
                             result = "WIN"
                             exit_price = tp
                             pnl_pct = tp_pct * 100
+                            exit_idx = j
                             break
                         elif lows[j] <= sl:
                             result = "LOSS"
                             exit_price = sl
                             pnl_pct = -sl_pct * 100
+                            exit_idx = j
                             break
 
                     if result == "SIDEWAY":
                         exit_price = closes[end - 1]
                         rem_pct = (exit_price - entry_price) / entry_price
                         pnl_pct = rem_pct * 100
+                        exit_idx = end - 1
 
                     gross_pnl = pnl_pct
                     net_pnl = round(gross_pnl - friction_pct, 3)
                     final_result = "WIN" if net_pnl > 0 else "LOSS"
+                    exit_time_str = pd.Timestamp(timestamps[exit_idx]).strftime("%Y-%m-%d %H:%M")
 
                     trade_data = {
                         "symbol": symbol,
                         "type": "SIDEWAY_RANGE",
+                        "side": "LONG",
                         "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                        "exit_time": exit_time_str,
                         "entry_price": round(entry_price, 6),
                         "exit_price": round(exit_price, 6),
+                        "initial_sl": round(sl, 6),
+                        "initial_risk_pct": round(sl_pct * 100, 3),
                         "rsi": round(float(r), 2),
                         "adx": round(float(adx_val), 2),
                         "result": final_result,
@@ -446,7 +485,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                         "fee_pct": round(friction_pct, 3),
                         "pnl_pct": net_pnl,
                     }
-                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                    trades.append(trade_data if with_details else {
+                        "result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3),
+                        "fee_pct": round(friction_pct, 3), "entry_time": trade_data["entry_time"],
+                        "exit_time": exit_time_str, "initial_risk_pct": trade_data["initial_risk_pct"], "side": "LONG"
+                    })
                     continue
             elif sw_mode == 'CONFIRMED_BOUNCE':
                 # Confirmed Bullish Reversal cho BNB, ETH, XRP (Nến xanh xác nhận + Volume + R:R chuẩn)
@@ -467,34 +510,43 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                     pnl_pct = 0.0
                     exit_price = entry_price
                     end = min(i + 1 + 24, n)
+                    exit_idx = end - 1
 
                     for j in range(i + 1, end):
                         if highs[j] >= tp:
                             result = "WIN"
                             exit_price = tp
                             pnl_pct = tp_pct * 100
+                            exit_idx = j
                             break
                         elif lows[j] <= sl:
                             result = "LOSS"
                             exit_price = sl
                             pnl_pct = -sl_pct * 100
+                            exit_idx = j
                             break
 
                     if result == "SIDEWAY":
                         exit_price = closes[end - 1]
                         rem_pct = (exit_price - entry_price) / entry_price
                         pnl_pct = rem_pct * 100
+                        exit_idx = end - 1
 
                     gross_pnl = pnl_pct
                     net_pnl = round(gross_pnl - friction_pct, 3)
                     final_result = "WIN" if net_pnl > 0 else "LOSS"
+                    exit_time_str = pd.Timestamp(timestamps[exit_idx]).strftime("%Y-%m-%d %H:%M")
 
                     trade_data = {
                         "symbol": symbol,
                         "type": "SIDEWAY_RANGE",
+                        "side": "LONG",
                         "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                        "exit_time": exit_time_str,
                         "entry_price": round(entry_price, 6),
                         "exit_price": round(exit_price, 6),
+                        "initial_sl": round(sl, 6),
+                        "initial_risk_pct": round(sl_pct * 100, 3),
                         "rsi": round(float(r), 2),
                         "adx": round(float(adx_val), 2),
                         "result": final_result,
@@ -502,7 +554,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                         "fee_pct": round(friction_pct, 3),
                         "pnl_pct": net_pnl,
                     }
-                    trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                    trades.append(trade_data if with_details else {
+                        "result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3),
+                        "fee_pct": round(friction_pct, 3), "entry_time": trade_data["entry_time"],
+                        "exit_time": exit_time_str, "initial_risk_pct": trade_data["initial_risk_pct"], "side": "LONG"
+                    })
                     continue
             else:
                 # Box Range cho BTC
@@ -523,34 +579,43 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                         pnl_pct = 0.0
                         exit_price = entry_price
                         end = min(i + 1 + 24, n)
+                        exit_idx = end - 1
 
                         for j in range(i + 1, end):
                             if highs[j] >= tp:
                                 result = "WIN"
                                 exit_price = tp
                                 pnl_pct = tp_pct * 100
+                                exit_idx = j
                                 break
                             elif lows[j] <= sl:
                                 result = "LOSS"
                                 exit_price = sl
                                 pnl_pct = -sl_pct * 100
+                                exit_idx = j
                                 break
 
                         if result == "SIDEWAY":
                             exit_price = closes[end - 1]
                             rem_pct = (exit_price - entry_price) / entry_price
                             pnl_pct = rem_pct * 100
+                            exit_idx = end - 1
 
                         gross_pnl = pnl_pct
                         net_pnl = round(gross_pnl - friction_pct, 3)
                         final_result = "WIN" if net_pnl > 0 else "LOSS"
+                        exit_time_str = pd.Timestamp(timestamps[exit_idx]).strftime("%Y-%m-%d %H:%M")
 
                         trade_data = {
                             "symbol": symbol,
                             "type": "SIDEWAY_RANGE",
+                            "side": "LONG",
                             "entry_time": pd.Timestamp(timestamps[i]).strftime("%Y-%m-%d %H:%M"),
+                            "exit_time": exit_time_str,
                             "entry_price": round(entry_price, 6),
                             "exit_price": round(exit_price, 6),
+                            "initial_sl": round(sl, 6),
+                            "initial_risk_pct": round(sl_pct * 100, 3),
                             "rsi": round(float(r), 2),
                             "adx": round(float(adx_val), 2),
                             "result": final_result,
@@ -558,7 +623,11 @@ def evaluate_signals(df: pd.DataFrame, symbol: str, params: dict, with_details: 
                             "fee_pct": round(friction_pct, 3),
                             "pnl_pct": net_pnl,
                         }
-                        trades.append(trade_data if with_details else {"result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3), "fee_pct": round(friction_pct, 3)})
+                        trades.append(trade_data if with_details else {
+                            "result": final_result, "pnl_pct": net_pnl, "gross_pnl_pct": round(gross_pnl, 3),
+                            "fee_pct": round(friction_pct, 3), "entry_time": trade_data["entry_time"],
+                            "exit_time": exit_time_str, "initial_risk_pct": trade_data["initial_risk_pct"], "side": "LONG"
+                        })
                         continue
 
     return trades

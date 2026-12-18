@@ -3,11 +3,12 @@
 # ==============================================================================
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
 # ==============================================================================
-# 🐍 PYTHON CACHES & VIRTUAL ENVIRONMENTS
+# 🐍 PYTHON CACHES, VIRTUAL ENVIRONMENTS & TEST/LINT CACHES
 # ==============================================================================
 __pycache__/
 *.py[cod]
@@ -15,30 +16,57 @@ __pycache__/
 .venv/
 venv/
 env/
-__pycache__/
-*.pyc
+.uv_cache/
+.uv_python/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
 
-# Temporary scratch & debug files
+# ==============================================================================
+# 📈 RUNTIME STATE, LOCKS, BACKUPS, SCRATCH & LOGS
+# ==============================================================================
+state/
+temp_test/
+paper_trades.json
+*.corrupted.*
+*.lock
+*.bak
+*.tmp
+*.log
 scratch/
 charts/
 data/
-test_order.py
-
-# ==============================================================================
-# 📈 GENERATED REPORTS & RUNTIME STATE (Báo cáo sinh ra & Trạng thái chạy bot)
-# ==============================================================================
 reports/
-paper_trades.json
-*.log
+performance.csv
+e2e_recovery_results.txt
 
 # ==============================================================================
-# 💻 IDE & SYSTEM CACHES
+# 📦 AUDIT REPORTS, DELIVERABLES, ARCHIVES, PATCHES & AGENT WORKSPACE
 # ==============================================================================
+*.zip
+*.diff
+*.patch
+quant_audit/
+phase*_deliverables/
+audit/
+.agents/
+/PHASE*.md
+/PHASE*_TEST_RESULTS.txt
+/PHASE*_TRACE.json
+/CRITICAL_FIX_*.md
+/EXCHANGE_FETCH_*.md
+tools/package_phase*.py
+tools/package_quant_audit.py
+
+# ==============================================================================
+# 💻 IDE, LOCAL CANVAS & SYSTEM CACHES
+# ==============================================================================
+*.canvas.tsx
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
 desktop.ini
-performance.csv
-
-

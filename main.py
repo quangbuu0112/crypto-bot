@@ -8,10 +8,11 @@ from gemini_auditor import audit_signal_with_gemini
 from paper_trader import open_paper_trade, check_and_update_paper_trades, is_symbol_in_cooldown
 from market_gatekeeper import check_market_health
 from telegram_commander import start_telegram_listener
-from portfolio_risk_engine import can_open_trade
+from portfolio_risk_engine import can_open_trade, build_global_portfolio_state
 from exchange_reconciliation import (
     kill_switch, crash_recovery_manager, reconciliation_engine,
-    GlobalTradingState, Severity, KillSwitchTrigger
+    GlobalTradingState, Severity, KillSwitchTrigger, fetch_live_exchange_state,
+    ReconciliationStatus, TRADES_FILE, AtomicStateManager, resolve_exchange_environment
 )
 
 # Persistent HTTP Session cho thông báo Telegram
@@ -86,7 +87,11 @@ def run_bot_cycle():
         if market_health else ""
     )
 
-    exchanges = getattr(config, 'PAPER_EXCHANGES', ['binance', 'bybit'])
+    exchanges = (
+        getattr(config, 'ACTIVE_TESTNET_EXCHANGES', getattr(config, 'PAPER_EXCHANGES', ['binance', 'bybit']))
+        if getattr(config, 'USE_TESTNET', False)
+        else getattr(config, 'PAPER_EXCHANGES', ['binance', 'bybit'])
+    )
 
     # QUÉT ĐỘC LẬP TỪNG SÀN GIAO DỊCH
     for ex_name in exchanges:
@@ -128,10 +133,10 @@ def run_bot_cycle():
             print(f"   ├─ Bước 2 (Trend 4H - {ex_name_upper}): [ĐẠT] {step2['detail']}")
             print(f"   ├─ Bước 3 (Kỹ thuật 1H - {ex_name_upper}): [ĐẠT] {step3['detail']}")
 
-            # Bước 3.5: Portfolio Risk Engine Validation (Kiểm định rủi ro danh mục tập trung)
+            # Bước 3.5: Portfolio Risk Engine Validation (Kiểm định rủi ro danh mục tập trung toàn cục)
             risk_decision = can_open_trade(
                 signal=tech_signal,
-                portfolio_state=None
+                global_portfolio_state=build_global_portfolio_state()
             )
             if not risk_decision.allowed:
                 print(f"   └─ 🛡️ [PORTFOLIO RISK REJECT - {ex_name_upper}]: [{risk_decision.reason_code}] {risk_decision.reason}")
@@ -200,6 +205,30 @@ def run_bot_cycle():
             )
 
             if trade:
+                is_recovery_trade = (
+                    trade.get("status") in ("RECOVERY_REQUIRED", "FILLED_UNPROTECTED", "EXECUTION_UNKNOWN")
+                    or trade.get("protection_status") == "RECOVERY_REQUIRED"
+                    or trade.get("is_protected") is False
+                )
+                if is_recovery_trade:
+                    print(
+                        f"   └─ 🚨 Bước 5 (Thực thi {ex_name_upper}): [RECOVERY_REQUIRED] {symbol} "
+                        f"đã mở/khớp lệnh tại ${trade.get('entry_price', 0):,.2f} nhưng XÁC MINH BẢO VỆ THẤT BẠI — Kill Switch ĐANG BẬT!"
+                    )
+                    msg = (
+                        f"🚨 *RECOVERY REQUIRED — BẢO VỆ NATIVE THẤT BẠI ({ex_name_upper})* 🚨\n\n"
+                        f"🏦 *Sàn giao dịch:* `{ex_name_upper}`\n"
+                        f"• *Cặp coin:* `{symbol}`\n"
+                        f"• *Trạng thái:* `{trade.get('status')}` / `{trade.get('protection_status')}`\n"
+                        f"• *Giá Entry:* `${trade.get('entry_price', 0):,.2f}` | *Stop Loss:* `${trade.get('stop_loss', 0):,.2f}`\n"
+                        f"• *Chi tiết:* `{trade.get('protection_details')}`\n\n"
+                        f"⛔ *Kill Switch đã kích hoạt — Dừng mọi lệnh mở mới, yêu cầu kiểm tra sàn ngay!*"
+                    )
+                    send_telegram_alert(msg)
+                    run_periodic_reconciliation()
+                    time.sleep(1)
+                    continue
+
                 pos_amt = trade.get('position_size_usdt', 50.0)
                 risk_usd = trade.get('risk_usd', 0.0)
                 risk_pct = trade.get('risk_pct', 0.0)
@@ -268,10 +297,66 @@ def run_bot_cycle():
                         f"🛡️ *Cơ chế:* Chạm TP1 tự động khóa rủi ro về 0%, gồng {tp2_s}% vị thế miễn phí rủi ro!"
                     )
                 send_telegram_alert(msg)
+                # Chạy đối soát ngay sau khi mở lệnh mới
+                run_periodic_reconciliation()
             else:
                 print(f"   └─ Bước 5 (Thực thi lệnh {ex_name_upper}): [BỎ QUA] Coin {symbol} đã có vị thế OPEN trên {ex_name_upper} hoặc đang trong cooldown.")
 
             time.sleep(1)
+
+def run_periodic_reconciliation():
+    """
+    Thực hiện đối soát định kỳ trạng thái giữa Local và Exchange theo RECONCILIATION_INTERVAL_SEC (300s).
+    Phát hiện và xử lý kịp thời các sai lệch: missing/ghost positions, missing SL/TP, leverage mismatch.
+    Fail-Closed (ADJ-1): Bất kỳ lỗi fetch / snapshot unverified / exception nào đều kích hoạt Global Kill Switch.
+    """
+    if not getattr(config, "USE_TESTNET", False) and not getattr(config, "ENABLE_LIVE_TRADING", False):
+        print("ℹ️ [PAPER MODE] Bỏ qua đối soát sàn Testnet/Live trong chế độ Paper thuần túy.")
+        return
+
+    from exchange_reconciliation import kill_switch, KillSwitchTrigger, Severity
+    from paper_trader import get_current_trades_file
+    try:
+        local_trades = AtomicStateManager.safe_load_json(get_current_trades_file(), allow_missing=True)
+        live_state = fetch_live_exchange_state()
+        if hasattr(live_state, "is_verified") and not live_state.is_verified:
+            reasons_str = '; '.join(live_state.unverified_reasons)
+            print(f"🚨 [RECONCILIATION UNVERIFIED]: {live_state.unverified_reasons}")
+            kill_switch.trigger(
+                trigger_code=KillSwitchTrigger.EXCHANGE_DISCONNECTED,
+                severity=Severity.CRITICAL,
+                reason=f"Periodic reconciliation unverified: {reasons_str}",
+                details={"unverified_reasons": list(live_state.unverified_reasons)},
+            )
+            send_telegram_alert(
+                f"🚨 *RECONCILIATION UNVERIFIED*\n"
+                f"Không thể xác minh trạng thái sàn ({reasons_str}).\n"
+                f"Mọi lệnh mở mới bị khóa bởi Global Kill Switch!"
+            )
+            return
+
+        results = reconciliation_engine.reconcile_portfolio(
+            local_positions=local_trades,
+            exchange_positions_map=live_state,
+            open_orders_map=live_state.ord_map if hasattr(live_state, "ord_map") else None
+        )
+        has_critical = any(r.status in [ReconciliationStatus.CRITICAL, ReconciliationStatus.FAIL] for r in results.values())
+        if has_critical:
+            print("🚨 [RECONCILIATION]: Phát hiện sai lệch nghiêm trọng giữa Local và Exchange!")
+            send_telegram_alert("🚨 *RECONCILIATION MISMATCH DETECTED*\nNew orders blocked by Kill Switch until verified clean.")
+        else:
+            print("⚖️ [RECONCILIATION]: Đối soát thành công - Local và Exchange đồng nhất.")
+    except Exception as e:
+        print(f"⚠️ [RECONCILIATION ERROR]: {e}")
+        try:
+            kill_switch.trigger(
+                trigger_code=KillSwitchTrigger.EXCHANGE_DISCONNECTED,
+                severity=Severity.CRITICAL,
+                reason=f"Periodic reconciliation exception (fail-closed): {e}",
+                details={"error": str(e)},
+            )
+        except Exception:
+            pass
 
 def monitor_paper_trades():
     """Kiểm tra xem có lệnh mô phỏng nào khớp TP1/TP2/SL không để báo Telegram"""
@@ -282,8 +367,25 @@ def monitor_paper_trades():
         entry_label = "Giá Bán (Short Entry)" if is_short else "Giá Mua (Entry)"
         pos_badge = "📉 VỊ THẾ BÁN KHỐNG (SHORT)" if is_short else "🎯 VỊ THẾ MUA (LONG)"
 
-        # Nếu là sự kiện TP1 (lệnh vẫn đang mở tiếp tục gồng)
-        if trade.get("status") == "OPEN":
+        # Nếu là sự cố bảo vệ / thất bại dời Stop Loss (F-R5-7) -> BẮT BUỘC cảnh báo CRITICAL, cấm báo "Rủi ro bằng 0%!"
+        if (
+            trade.get("protection_status") == "RECOVERY_REQUIRED"
+            or trade.get("status") == "RECOVERY_REQUIRED"
+            or trade.get("is_protected") is False
+            or "THẤT BẠI" in str(result_title).upper()
+        ):
+            msg = (
+                f"🚨 *CẢNH BÁO KHẨN CẤP BẢO VỆ ({pos_badge}) - {ex_name_upper}* 🚨\n\n"
+                f"🏦 *Sàn giao dịch:* `{ex_name_upper}`\n"
+                f"• *Cặp coin:* `{trade['symbol']}`\n"
+                f"• *Sự kiện:* {result_title}\n"
+                f"• *Trạng thái bảo vệ:* `{trade.get('protection_status', 'RECOVERY_REQUIRED')}` (`is_protected={trade.get('is_protected')}`)\n"
+                f"• *{entry_label}:* `${trade['entry_price']:,.2f}` | *Stop Loss hiện tại:* `${trade.get('stop_loss', 0):,.2f}`\n"
+                f"• *Lỗi:* `{trade.get('sl_replacement_error', 'UNKNOWN_PROTECTION_STATE')}`\n\n"
+                f"⛔ *Kill Switch đã kích hoạt — Dừng mở lệnh mới cho đến khi xác minh Stop Loss trên sàn!*"
+            )
+        # Nếu là sự kiện TP1 thành công (lệnh vẫn đang mở tiếp tục gồng và ĐÃ bảo vệ)
+        elif trade.get("status") == "OPEN":
             tp1_share_pct = int(trade.get('tp1_share', 0.35) * 100)
             msg = (
                 f"🔔 *CẬP NHẬT {pos_badge} - {ex_name_upper}* 🔔\n\n"
@@ -313,6 +415,10 @@ def monitor_paper_trades():
         print(f"📢 [PAPER TRADE EVENT {ex_name_upper}] {trade['symbol']} -> {result_title}")
         send_telegram_alert(msg)
 
+    if closed_events:
+        # Đối soát lại sàn ngay sau khi có vị thế đóng
+        run_periodic_reconciliation()
+
 def main():
     model_name = getattr(config, 'GEMINI_PRIMARY_MODEL', 'gemini-3.6-flash')
     print("==================================================")
@@ -324,9 +430,27 @@ def main():
 
     # 🛡️ BƯỚC KHỞI ĐỘNG BẮT BUỘC: ĐỐI SOÁT TRẠNG THÁI VÀ PHỤC HỒI SỰ CỐ (STARTUP BARRIER)
     print("🛡️ [STARTUP RECOVERY & EXCHANGE RECONCILIATION] Đang kiểm tra đối soát an toàn...")
-    rec_ok, rec_report = crash_recovery_manager.perform_startup_recovery(
-        local_trades_file="paper_trades.json"
-    )
+    from paper_trader import get_current_trades_file
+    trades_path = get_current_trades_file()
+    if not getattr(config, "USE_TESTNET", False) and not getattr(config, "ENABLE_LIVE_TRADING", False):
+        try:
+            local_paper_trades = AtomicStateManager.safe_load_json(trades_path, allow_missing=True)
+            if not isinstance(local_paper_trades, list):
+                raise ValueError(f"Paper trades state {trades_path} must be a list, got {type(local_paper_trades).__name__}")
+            rec_ok = True
+        except Exception as paper_err:
+            rec_ok = False
+            kill_switch.trigger(
+                trigger_code=KillSwitchTrigger.CORRUPTED_LOCAL_STATE,
+                severity=Severity.CRITICAL,
+                reason=f"Pure Paper Mode startup state check failed for {trades_path}: {paper_err}",
+                details={"file": trades_path, "error": str(paper_err)},
+            )
+    else:
+        rec_ok, _ = crash_recovery_manager.perform_startup_recovery(
+            environment=resolve_exchange_environment(),
+            local_trades_file=trades_path,
+        )
     if not rec_ok:
         print("🚨 [STARTUP CRITICAL]: Startup Recovery THẤT BẠI! Hệ thống bị khóa giao dịch.")
         send_telegram_alert(
@@ -342,6 +466,8 @@ def main():
     # Kích hoạt luồng tương tác 2 chiều với Telegram
     start_telegram_listener(scan_callback=run_bot_cycle)
 
+    last_reconciliation_time = time.time()
+
     while True:
         try:
             # 1. Kiểm tra khớp lệnh các vị thế đang mở
@@ -350,10 +476,16 @@ def main():
             # 2. Phân tích quét tín hiệu mới
             run_bot_cycle()
 
+            # 3. Đối soát định kỳ (RECONCILIATION_INTERVAL_SEC - mặc định 300s)
+            rec_interval = getattr(config, 'RECONCILIATION_INTERVAL_SEC', 300)
+            if time.time() - last_reconciliation_time >= rec_interval:
+                run_periodic_reconciliation()
+                last_reconciliation_time = time.time()
+
         except Exception as e:
             print(f"❌ Lỗi hệ thống: {e}")
         finally:
-            # 3. Thu hồi và giải phóng 100% RAM dư thừa về cho hệ điều hành
+            # 4. Thu hồi và giải phóng 100% RAM dư thừa về cho hệ điều hành
             release_system_memory()
 
         print(f"😴 Chờ {config.SLEEP_INTERVAL_SECONDS // 60} phút cho lần quét tiếp theo...")
