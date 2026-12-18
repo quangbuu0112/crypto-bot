@@ -134,7 +134,7 @@ class TestPhase4ExchangeRouting(unittest.TestCase):
     def test_07_unsupported_sandbox_endpoint_fails_explicitly(self):
         with patch("ccxt.binance") as mock_binance:
             mock_inst = MagicMock()
-            mock_inst.set_sandbox_mode.side_effect = Exception("Sandbox mode unsupported for this API endpoint")
+            mock_inst.enable_demo_trading.side_effect = Exception("Demo mode unsupported for this API endpoint")
             mock_binance.return_value = mock_inst
             with self.assertRaises(ValueError) as ctx:
                 get_exchange_client("binance", environment="testnet", market_type="futures")
@@ -146,7 +146,8 @@ class TestPhase4ExchangeRouting(unittest.TestCase):
             mock_inst = MagicMock()
             mock_binance.return_value = mock_inst
             get_exchange_client("binance", environment="testnet", market_type="futures")
-            mock_inst.set_sandbox_mode.assert_called_with(True)
+            mock_inst.enable_demo_trading.assert_called_with(True)
+            mock_inst.set_sandbox_mode.assert_not_called()
 
     # 9. SHORT signal cannot execute as BUY Spot
     def test_09_short_signal_cannot_execute_as_buy_spot(self):
@@ -830,7 +831,8 @@ class TestPhase4EnvironmentIsolation(unittest.TestCase):
             mock_inst = MagicMock()
             mock_binance.return_value = mock_inst
             get_exchange_client("binance", environment="testnet", market_type="futures")
-            mock_inst.set_sandbox_mode.assert_called_with(True)
+            mock_inst.enable_demo_trading.assert_called_with(True)
+            mock_inst.set_sandbox_mode.assert_not_called()
 
     # 38. Live mode requires explicit configuration
     def test_38_live_mode_requires_explicit_configuration(self):

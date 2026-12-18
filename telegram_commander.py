@@ -582,8 +582,10 @@ def handle_export_command(chat_id: str):
     """
     Tự động xuất và gửi các file báo cáo thống kê (.csv, .json) về Telegram chat
     """
-    from paper_trader import load_trades, TRADES_FILE
+    from paper_trader import load_trades, TRADES_FILE, get_current_trades_file
     import csv
+
+    trades_file_path = get_current_trades_file() if callable(get_current_trades_file) else TRADES_FILE
 
     reply_telegram(chat_id, "⏳ *Đang chuẩn bị và đóng gói file dữ liệu thống kê...*")
 
@@ -631,8 +633,8 @@ def handle_export_command(chat_id: str):
             sent_count += 1
 
     # 2. Gửi file Live JSON gốc
-    if os.path.exists(TRADES_FILE):
-        if send_telegram_document(chat_id, TRADES_FILE, "📄 *File JSON Gốc (paper_trades.json)*"):
+    if os.path.exists(trades_file_path):
+        if send_telegram_document(chat_id, trades_file_path, "📄 *File JSON Gốc (paper_trades.json)*"):
             sent_count += 1
 
     # 3. Gửi file Backtest CSV nếu có
@@ -711,11 +713,46 @@ def handle_kill_command(chat_id: str):
     )
     reply_telegram(chat_id, msg)
 
+def _is_pure_paper_mode() -> bool:
+    """Trả về True khi bot chạy Paper Trading thuần túy (tắt cả Testnet và Live)."""
+    return (
+        not getattr(config, "USE_TESTNET", False)
+        and not getattr(config, "ENABLE_LIVE_TRADING", False)
+    )
+
 def handle_resume_command(chat_id: str):
     """
     Khôi phục giao dịch sau khi kiểm định an toàn
     """
-    from exchange_reconciliation import kill_switch, reconciliation_engine
+    from exchange_reconciliation import kill_switch, reconciliation_engine, AtomicStateManager
+
+    if _is_pure_paper_mode():
+        try:
+            from paper_trader import get_current_trades_file
+            trades_path = get_current_trades_file()
+            local_trades = AtomicStateManager.safe_load_json(trades_path, allow_missing=True)
+            if not isinstance(local_trades, list):
+                raise ValueError(f"Paper state {trades_path} must be a list, got {type(local_trades).__name__}")
+        except Exception as err:
+            msg = (
+                "⚠️ *CHƯA THỂ KHÔI PHỤC GIAO DỊCH!* ⚠️\n\n"
+                f"• *Nguyên nhân chặn:* File dữ liệu Paper Trading bị hỏng hoặc không hợp lệ ({err}).\n"
+                "• *Yêu cầu:* Hãy kiểm tra lại trạng thái local bằng `/reconcile` trước khi mở lại."
+            )
+            reply_telegram(chat_id, msg)
+            return
+
+        kill_switch.resume_trading(reason="Phê duyệt khôi phục bởi người quản trị qua Telegram (Paper Mode)")
+        msg = (
+            "✅ *ĐÃ KHÔI PHỤC GIAO DỊCH THÀNH CÔNG!* ✅\n\n"
+            "• *Chế độ:* `PURE PAPER MODE`\n"
+            "• *Trạng thái:* `RUNNING`\n"
+            "• *Kiểm tra file local:* ĐÃ ĐẠT (PASS)\n\n"
+            "🎯 *Bot đã sẵn sàng tiếp tục quét và mở vị thế mô phỏng bình thường.*"
+        )
+        reply_telegram(chat_id, msg)
+        return
+
     can_resume, reason = kill_switch.can_resume_trading(reconciliation_engine)
     if not can_resume:
         msg = (
@@ -738,14 +775,58 @@ def handle_resume_command(chat_id: str):
 def handle_reconcile_command(chat_id: str):
     """
     Chạy đối soát tức thì giữa Local và Exchange theo chuẩn Fail-Closed.
+    Ở Pure Paper Mode, chỉ kiểm tra toàn vẹn file state local (không gọi API Testnet/Live).
     """
     from exchange_reconciliation import (
         reconciliation_engine, AtomicStateManager, TRADES_FILE, fetch_live_exchange_state,
-        ExchangeLiveState, ReconciliationStatus
+        ExchangeLiveState, ReconciliationStatus, kill_switch, KillSwitchTrigger, Severity
     )
+    try:
+        from paper_trader import get_current_trades_file
+        trades_path = get_current_trades_file()
+    except Exception:
+        trades_path = TRADES_FILE
+
+    if _is_pure_paper_mode():
+        reply_telegram(chat_id, "⏳ *Đang kiểm tra tính toàn vẹn dữ liệu Paper Trading local...*")
+        try:
+            local_trades = AtomicStateManager.safe_load_json(trades_path, allow_missing=True)
+            if not isinstance(local_trades, list):
+                raise ValueError(f"Paper state {trades_path} must be a list, got {type(local_trades).__name__}")
+            open_cnt = len([t for t in local_trades if t.get("status") == "OPEN"])
+            ks_state = kill_switch.state.value
+            msg = (
+                "⚖️ *KẾT QUẢ ĐỐI SOÁT (PURE PAPER MODE)* ⚖️\n\n"
+                "✅ *Trạng thái:* `PASS` (Bỏ qua đối soát API Testnet/Live trong chế độ Paper thuần túy)\n"
+                f"• *File state:* `{trades_path}`\n"
+                f"• *Tổng lệnh lưu trữ:* `{len(local_trades)}` (`{open_cnt}` OPEN)\n"
+                f"• *Global Kill Switch:* `{ks_state}`"
+            )
+            reply_telegram(chat_id, msg)
+        except Exception as err:
+            try:
+                kill_switch.trigger(
+                    trigger_code=KillSwitchTrigger.CORRUPTED_LOCAL_STATE,
+                    severity=Severity.CRITICAL,
+                    reason=f"Pure Paper Mode /reconcile failed for {trades_path}: {err}",
+                    details={"file": trades_path, "error": str(err)},
+                )
+            except Exception:
+                pass
+            msg = (
+                "⚖️ *KẾT QUẢ ĐỐI SOÁT EXCHANGE RECONCILIATION* ⚖️\n\n"
+                "🚨 *RECONCILIATION: UNVERIFIED*\n\n"
+                f"• *Check:* Local Paper State (`{trades_path}`)\n"
+                f"• *Result:* `ERROR` ({err})\n\n"
+                "🛑 *New orders:* `BLOCKED`\n\n"
+                "🛡️ _Bot đã chặn toàn bộ lệnh mở mới do file state local bị hỏng._"
+            )
+            reply_telegram(chat_id, msg)
+        return
+
     reply_telegram(chat_id, "⏳ *Đang tiến hành đối soát toàn diện giữa Local State và Exchange...*")
     try:
-        local_trades = AtomicStateManager.safe_load_json(TRADES_FILE, allow_missing=True)
+        local_trades = AtomicStateManager.safe_load_json(trades_path, allow_missing=True)
         live_state = fetch_live_exchange_state()
 
         if isinstance(live_state, ExchangeLiveState) and not live_state.is_verified:

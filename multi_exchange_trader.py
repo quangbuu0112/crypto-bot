@@ -168,13 +168,25 @@ def get_exchange_client(
             'options': {
                 'defaultType': default_type,
                 'adjustForTimeDifference': True,
+                'fetchOpenOrders': {'warnWithoutSymbol': False},
+                'warnOnFetchOpenOrdersWithoutSymbol': False,
             }
         })
         if is_sandbox:
             try:
-                client.set_sandbox_mode(True)
+                use_demo = (
+                    client_key.environment == ExchangeEnvironment.DEMO
+                    or client_key.market_type == MarketType.FUTURES
+                )
+                if use_demo:
+                    if hasattr(client, "enable_demo_trading"):
+                        client.enable_demo_trading(True)
+                    else:
+                        raise NotImplementedError("CCXT client missing enable_demo_trading() for Binance Futures/Demo")
+                else:
+                    client.set_sandbox_mode(True)
             except Exception as sb_err:
-                raise ValueError(f"UNSUPPORTED_MARKET_ENVIRONMENT: Binance sandbox mode failed: {sb_err}")
+                raise ValueError(f"UNSUPPORTED_MARKET_ENVIRONMENT: Binance sandbox/demo mode failed: {sb_err}")
         _cached_clients[client_key] = client
         return client
 

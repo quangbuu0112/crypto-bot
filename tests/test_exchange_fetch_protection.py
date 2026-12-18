@@ -212,7 +212,8 @@ class TestExchangeFetchFailClosed(unittest.TestCase):
             unverified_reasons=["Bybit API returned 429 Too Many Requests"]
         )
         sent_messages = []
-        with patch("exchange_reconciliation.fetch_live_exchange_state", return_value=unverified_state), \
+        with patch.object(config, "USE_TESTNET", True), \
+             patch("exchange_reconciliation.fetch_live_exchange_state", return_value=unverified_state), \
              patch("telegram_commander.reply_telegram", side_effect=lambda chat_id, msg: sent_messages.append(msg)):
             telegram_commander.handle_reconcile_command(chat_id="12345")
             self.assertTrue(len(sent_messages) > 0)
